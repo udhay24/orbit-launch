@@ -447,8 +447,9 @@ srtAddress: :8890
 
 # Enable Redis-based stream registry for stream-to-server lookups.
 streamRegistry: true
-# Address of the Redis server.
-streamRegistryAddress: 143.110.182.161:6379
+# Address of the Redis server: orbit-redis-sgp1 on the sgp1 private network, next to the media
+# servers (moved from blr1 on 2026-12-17; the old address only forwards).
+streamRegistryAddress: 10.104.0.16:6379
 # Password for the Redis server. This file is published with every release, so never
 # set it here: provide it through the MTX_STREAMREGISTRYPASSWORD environment variable.
 streamRegistryPassword: ""
@@ -469,8 +470,9 @@ publisherHysteresis: 300
 # Global settings -> Camera access
 
 # Redis server maintained by the orchestrator, read by the publish blocklist, dynamic
-# allow origins and the view token owner check.
-backendRedisAddress: localhost:6379
+# allow origins and the view token owner check. Keep it on the media servers' private
+# network: a camera whose check cannot reach it is let in.
+backendRedisAddress: 10.104.0.16:6379
 # Password of the Redis server. Never set it here: provide it through the
 # MTX_BACKENDREDISPASSWORD environment variable.
 backendRedisPassword: ""

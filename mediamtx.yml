@@ -481,11 +481,16 @@ backendRedisDB: 0
 # Cameras publish to the path <cameraPathPrefix><stream ID>.
 cameraPathPrefix: live/
 # Refuse publishers whose stream ID is in a Redis set that admins fill from the Orbit Play
-# portal. Every other camera connects. If the set cannot be read, cameras are let in and an
-# error is logged, so a Redis outage cannot block camera reconnections.
+# portal. Every other camera connects. The server keeps a copy of the set, downloaded again
+# whenever the orchestrator changes <publishBlocklistKey>:version, and checks cameras
+# against it when Redis cannot answer. Without a copy, cameras are refused: they reconnect
+# to a server that has one.
 publishBlocklist: false
 # Redis set containing the blocked stream IDs.
 publishBlocklistKey: camera:blocked_stream_ids
+# File keeping the copy, so a server restarting while Redis is unreachable still refuses
+# blocked cameras. Empty keeps the copy in memory only.
+publishBlocklistFile: blocklist-copy.json
 # Also allow browser requests from origins that applications register in Redis. Each
 # application has its own domain, so this avoids changing every media server when one is
 # launched. Applies to HLS and WebRTC, on top of hlsAllowOrigins and webrtcAllowOrigins,

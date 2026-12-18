@@ -747,6 +747,8 @@ func (p *Core) createResources(initial bool) error {
 			OwnerKey:      p.conf.ViewTokenOwnerKey,
 			PathPrefix:    p.conf.CameraPathPrefix,
 			ExemptKeys:    p.conf.ViewTokenOwnerExemptKeys,
+			SyncBlocklist: p.conf.PublishBlocklist,
+			BlocklistFile: p.conf.PublishBlocklistFile,
 			Parent:        p,
 		}
 		p.cameraAccessSets.Initialize()
@@ -1223,6 +1225,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.CameraPathPrefix != p.conf.CameraPathPrefix ||
 		newConf.PublishBlocklist != p.conf.PublishBlocklist ||
 		newConf.PublishBlocklistKey != p.conf.PublishBlocklistKey ||
+		newConf.PublishBlocklistFile != p.conf.PublishBlocklistFile ||
 		newConf.ViewTokenOwnerCheck != p.conf.ViewTokenOwnerCheck ||
 		newConf.ViewTokenOwnerKey != p.conf.ViewTokenOwnerKey ||
 		!slices.Equal(newConf.ViewTokenOwnerExemptKeys, p.conf.ViewTokenOwnerExemptKeys)

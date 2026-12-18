@@ -426,8 +426,9 @@ type Conf struct {
 	CameraPathPrefix     string `json:"cameraPathPrefix"`
 
 	// Publish blocklist
-	PublishBlocklist    bool   `json:"publishBlocklist"`
-	PublishBlocklistKey string `json:"publishBlocklistKey"`
+	PublishBlocklist     bool   `json:"publishBlocklist"`
+	PublishBlocklistKey  string `json:"publishBlocklistKey"`
+	PublishBlocklistFile string `json:"publishBlocklistFile"`
 
 	// Dynamic allow origins
 	DynamicAllowOrigins    bool   `json:"dynamicAllowOrigins"`
@@ -587,6 +588,7 @@ func (conf *Conf) setDefaults() {
 	conf.BackendRedisAddress = "localhost:6379"
 	conf.CameraPathPrefix = "live/"
 	conf.PublishBlocklistKey = "camera:blocked_stream_ids"
+	conf.PublishBlocklistFile = "blocklist-copy.json"
 	conf.ViewTokenOwnerKey = "camera:stream_ids"
 	conf.DynamicAllowOriginsKey = "media:allowed_origins"
 	conf.ViewTokenOwnerExemptKeys = []string{"orchestrator"}

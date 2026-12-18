@@ -991,6 +991,11 @@ components:
           deprecated: true
         confName:
           type: string
+        inboundBitrate:
+          type: integer
+          format: uint64
+          nullable: true
+          description: received bits per second over the last 30 s; null until 15 s of samples
         inboundBytes:
           type: integer
           format: uint64

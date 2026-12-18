@@ -90,6 +90,9 @@ type APIPath struct {
 	// deprecated
 	BytesReceived uint64 `json:"bytesReceived" deprecated:"true"`
 	BytesSent     uint64 `json:"bytesSent" deprecated:"true"`
+
+	// received bits per second over the last 30 s; null until 15 s of samples.
+	InboundBitrate *uint64 `json:"inboundBitrate"`
 }
 
 // APIPathList is a list of paths.

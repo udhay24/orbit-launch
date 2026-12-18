@@ -782,6 +782,12 @@ func (pa *path) doAPIPathsGet(req pathAPIPathsGetReq) {
 				}
 				return pa.stream.OutboundBytes()
 			}(),
+			InboundBitrate: func() *uint64 {
+				if !pa.isAvailable() {
+					return nil
+				}
+				return pa.stream.InboundBitrate()
+			}(),
 			Readers: func() []defs.APIPathReader {
 				ret := make([]defs.APIPathReader, 0, len(pa.readers))
 

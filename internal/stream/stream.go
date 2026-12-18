@@ -303,6 +303,7 @@ type Stream struct {
 	rtspsStream          *gortsplib.ServerStream
 	readers              map[*Reader]struct{}
 	inboundFramesInError *errordumper.Dumper
+	inboundBitrate       *bitrateMeter
 
 	timeMutex         sync.Mutex
 	firstTimeReceived bool
@@ -383,6 +384,9 @@ func (s *Stream) Initialize() error {
 		}
 	}
 
+	s.inboundBitrate = newBitrateMeter(&s.inboundBytes)
+	inboundBitrateSampler.add(s.inboundBitrate)
+
 	return nil
 }
 
@@ -390,6 +394,10 @@ func (s *Stream) Initialize() error {
 func (s *Stream) Close() {
 	if s.offlineSubStream != nil {
 		s.offlineSubStream.close(false)
+	}
+
+	if s.inboundBitrate != nil {
+		inboundBitrateSampler.remove(s.inboundBitrate)
 	}
 
 	s.inboundFramesInError.Stop()
@@ -428,6 +436,15 @@ func (s *Stream) StartOfflineSubStream() error {
 // InboundBytes returns received bytes.
 func (s *Stream) InboundBytes() uint64 {
 	return s.inboundBytes.Load()
+}
+
+// InboundBitrate returns received bits per second over the last 30 s,
+// or nil until 15 s of samples exist.
+func (s *Stream) InboundBitrate() *uint64 {
+	if s.inboundBitrate == nil {
+		return nil
+	}
+	return s.inboundBitrate.bitrate()
 }
 
 // OutboundBytes returns sent bytes.

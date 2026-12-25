@@ -48,6 +48,7 @@ type OtherPrimes struct {
 // https://www.rfc-editor.org/rfc/rfc7517
 // https://www.rfc-editor.org/rfc/rfc7518
 // https://www.rfc-editor.org/rfc/rfc8037
+// https://www.rfc-editor.org/rfc/rfc9964
 //
 // You can find the full list at https://www.iana.org/assignments/jose/jose.xhtml under "JSON Web Key Parameters".
 type JWKMarshal struct {
@@ -73,6 +74,8 @@ type JWKMarshal struct {
 	QI      string        `json:"qi,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.6
 	OTH     []OtherPrimes `json:"oth,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
 	K       string        `json:"k,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1
+	PUB     string        `json:"pub,omitempty"`      // https://www.rfc-editor.org/rfc/rfc9964#section-3
+	PRIV    string        `json:"priv,omitempty"`     // https://www.rfc-editor.org/rfc/rfc9964#section-3
 }
 
 // JWKSMarshal is used to marshal or unmarshal a JSON Web Key Set.
@@ -81,22 +84,29 @@ type JWKSMarshal struct {
 }
 
 // JWKSlice converts the JWKSMarshal to a []JWK.
+//
+// Keys that return ErrUnsupportedKey, such as an unknown key type or an unsupported curve, are skipped, the same as
+// the HTTP client does by default. RFC 7517 Section 5 says to ignore JWKs whose key type is not understood. Any other
+// error is returned.
 func (j JWKSMarshal) JWKSlice() ([]JWK, error) {
-	slice := make([]JWK, len(j.Keys))
-	for i, key := range j.Keys {
+	slice := make([]JWK, 0, len(j.Keys))
+	for _, key := range j.Keys {
 		marshalOptions := JWKMarshalOptions{
 			Private: true,
 		}
 		jwk, err := keyUnmarshal(key, marshalOptions, JWKValidateOptions{})
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrUnsupportedKey):
+			continue
+		case err != nil:
 			return nil, fmt.Errorf("failed to unmarshal JWK: %w", err)
 		}
-		slice[i] = jwk
+		slice = append(slice, jwk)
 	}
 	return slice, nil
 }
 
-// ToStorage converts the JWKSMarshal to a Storage.
+// ToStorage converts the JWKSMarshal to a Storage. Unsupported keys are skipped, see JWKSlice.
 func (j JWKSMarshal) ToStorage() (Storage, error) {
 	m := NewMemoryStorage()
 	jwks, err := j.JWKSlice()
@@ -117,18 +127,21 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 	m.ALG = options.Metadata.ALG
 	switch key := key.(type) {
 	case *ecdh.PublicKey:
-		pub := key.Bytes()
-		m.CRV = CrvX25519
-		m.X = base64.RawURLEncoding.EncodeToString(pub)
-		m.KTY = KtyOKP
+		err := ecdhPublicMarshal(&m, key)
+		if err != nil {
+			return JWKMarshal{}, err
+		}
 	case *ecdh.PrivateKey:
-		pub := key.PublicKey().Bytes()
-		m.CRV = CrvX25519
-		m.X = base64.RawURLEncoding.EncodeToString(pub)
-		m.KTY = KtyOKP
+		if key == nil || key.Curve() == nil {
+			return JWKMarshal{}, fmt.Errorf("%w: ECDH private key is nil or has no curve", ErrInvalidKey)
+		}
+		err := ecdhPublicMarshal(&m, key.PublicKey())
+		if err != nil {
+			return JWKMarshal{}, err
+		}
 		if options.Marshal.Private {
-			priv := key.Bytes()
-			m.D = base64.RawURLEncoding.EncodeToString(priv)
+			// Fixed length for every curve, so it matches the EC "d" encoding for P-256, P-384, and P-521.
+			m.D = base64.RawURLEncoding.EncodeToString(key.Bytes())
 		}
 	case *ecdsa.PrivateKey:
 		err := validateECDSAPrivateKey(key)
@@ -168,7 +181,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			return JWKMarshal{}, fmt.Errorf("%w: %s private key should be %d bytes", ErrInvalidKey, CrvEd25519, ed25519.PrivateKeySize)
 		}
 		pub := key.Public().(ed25519.PublicKey)
-		m.ALG = AlgEdDSA
+		m.ALG = ed25519ALG(m.ALG)
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(pub)
 		m.KTY = KtyOKP
@@ -179,7 +192,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		if len(key) != ed25519.PublicKeySize {
 			return JWKMarshal{}, fmt.Errorf("%w: %s public key should be %d bytes", ErrInvalidKey, CrvEd25519, ed25519.PublicKeySize)
 		}
-		m.ALG = AlgEdDSA
+		m.ALG = ed25519ALG(m.ALG)
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(key)
 		m.KTY = KtyOKP
@@ -227,7 +240,13 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			return JWKMarshal{}, fmt.Errorf("%w: incorrect options to marshal symmetric key (oct)", ErrOptions)
 		}
 	default:
-		return JWKMarshal{}, fmt.Errorf("%w: %T", ErrUnsupportedKey, key)
+		ok, err := akpMarshal(&m, key, options.Marshal)
+		if err != nil {
+			return JWKMarshal{}, err
+		}
+		if !ok {
+			return JWKMarshal{}, fmt.Errorf("%w: %T", ErrUnsupportedKey, key)
+		}
 	}
 	haveX5C := len(options.X509.X5C) > 0
 	if haveX5C {
@@ -338,12 +357,12 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		case CrvX25519:
 			const x25519PublicKeySize = 32
 			if len(public) != x25519PublicKeySize {
-				return JWK{}, fmt.Errorf("%w: %s with curve %s public key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, CrvEd25519, x25519PublicKeySize)
+				return JWK{}, fmt.Errorf("%w: %s with curve %s public key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, CrvX25519, x25519PublicKeySize)
 			}
 			if options.Private && marshal.D != "" {
 				const x25519PrivateKeySize = 32
 				if len(private) != x25519PrivateKeySize {
-					return JWK{}, fmt.Errorf("%w: %s with curve %s private key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, CrvEd25519, x25519PrivateKeySize)
+					return JWK{}, fmt.Errorf("%w: %s with curve %s private key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, CrvX25519, x25519PrivateKeySize)
 				}
 				key, err = ecdh.X25519().NewPrivateKey(private)
 				if err != nil {
@@ -458,6 +477,16 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 			marshalCopy.OTH = slices.Clone(marshal.OTH)
 		} else {
 			key = &publicKey
+		}
+	case KtyAKP:
+		var err error
+		key, err = akpUnmarshal(marshal, options)
+		if err != nil {
+			return JWK{}, err
+		}
+		marshalCopy.PUB = marshal.PUB
+		if options.Private {
+			marshalCopy.PRIV = marshal.PRIV
 		}
 	case KtyOct:
 		if options.Private {
@@ -607,6 +636,67 @@ func rsaPrecomputed(key *rsa.PrivateKey) *rsa.PrivateKey {
 	}
 	c.Precompute()
 	return c
+}
+
+// ecdhPublicMarshal sets the public parameters of an ECDH key. X25519 keys are OKP keys. P-256, P-384, and P-521 keys
+// are EC keys, the same as their ECDSA equivalents.
+// https://www.rfc-editor.org/rfc/rfc8037#section-2
+// https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1
+func ecdhPublicMarshal(m *JWKMarshal, key *ecdh.PublicKey) error {
+	if key == nil || key.Curve() == nil {
+		return fmt.Errorf("%w: ECDH public key is nil or has no curve", ErrInvalidKey)
+	}
+	pub := key.Bytes()
+	switch key.Curve() {
+	case ecdh.X25519():
+		m.CRV = CrvX25519
+		m.KTY = KtyOKP
+		m.X = base64.RawURLEncoding.EncodeToString(pub)
+		return nil
+	case ecdh.P256():
+		m.CRV = CrvP256
+	case ecdh.P384():
+		m.CRV = CrvP384
+	case ecdh.P521():
+		m.CRV = CrvP521
+	default:
+		return fmt.Errorf("%w: ECDH curve %s", ErrUnsupportedKey, key.Curve())
+	}
+	// NIST curve public keys are uncompressed points: 0x04 || X || Y.
+	l := (len(pub) - 1) / 2
+	m.KTY = KtyEC
+	m.X = base64.RawURLEncoding.EncodeToString(pub[1 : 1+l])
+	m.Y = base64.RawURLEncoding.EncodeToString(pub[1+l:])
+	return nil
+}
+
+// ed25519ALG keeps Ed25519 when it is asked for and otherwise gives EdDSA, the default for compatibility with verifiers
+// that predate RFC 9864.
+func ed25519ALG(alg ALG) ALG {
+	if alg == AlgEd25519 {
+		return AlgEd25519
+	}
+	return AlgEdDSA
+}
+
+// keyALG returns the alg for a key whose type fixes it, or the given alg for any other key. An Ed25519 key takes EdDSA
+// or Ed25519, and an ML-DSA key takes the alg of its parameter set.
+func keyALG(key any, alg ALG) (ALG, error) {
+	switch key.(type) {
+	case ed25519.PrivateKey, ed25519.PublicKey:
+		if alg != "" && alg != AlgEdDSA && alg != AlgEd25519 {
+			return "", fmt.Errorf("%w: invalid ALG for Ed25519 key: %q", ErrOptions, alg)
+		}
+		return ed25519ALG(alg), nil
+	}
+	fixed, ok := mldsaALG(key)
+	if !ok || fixed == "" {
+		return alg, nil
+	}
+	if alg != "" && alg != fixed {
+		return "", fmt.Errorf("%w: invalid ALG for %s key: %q", ErrOptions, fixed, alg)
+	}
+	return fixed, nil
 }
 
 func bigIntToBase64RawURL(i *big.Int, l uint) string {

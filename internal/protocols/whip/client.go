@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/limitedreader"
 	"github.com/pion/sdp/v3"
 	pwebrtc "github.com/pion/webrtc/v4"
 
@@ -73,6 +74,20 @@ func offerAndCandidateToSDPFragment(
 	return f, nil
 }
 
+func absoluteURL(base *url.URL, relative string) (*url.URL, error) {
+	u, err := url.Parse(relative)
+	if err != nil {
+		return nil, err
+	}
+
+	// if "relative" is not a path but a full URL, pass through checks of httpp.ParseURL.
+	if u.IsAbs() {
+		return httpp.ParseURL(relative)
+	}
+
+	return base.ResolveReference(u), nil
+}
+
 // Client is a WHIP client.
 type Client struct {
 	URL                  *url.URL
@@ -82,6 +97,7 @@ type Client struct {
 	HTTPClient           *http.Client
 	BearerToken          string
 	UDPReadBufferSize    uint
+	UDPWriteBufferSize   uint
 	SupportsIPv6         bool
 	STUNGatherTimeout    time.Duration
 	HandshakeTimeout     time.Duration
@@ -110,7 +126,10 @@ func (c *Client) Initialize(ctx context.Context) error {
 	}
 
 	c.pc = &webrtc.PeerConnection{
-		Net:                  &webrtc.Net{UDPReadBufferSize: int(c.UDPReadBufferSize)},
+		Net: &webrtc.Net{
+			UDPReadBufferSize:  int(c.UDPReadBufferSize),
+			UDPWriteBufferSize: int(c.UDPWriteBufferSize),
+		},
 		LocalRandomUDP:       true,
 		SupportsIPv6:         c.SupportsIPv6,
 		ICEServers:           iceServers,
@@ -170,7 +189,7 @@ func (c *Client) initializeInner(ctx context.Context) error {
 		return err
 	}
 
-	c.URL, err = c.URL.Parse(res.Location)
+	c.URL, err = absoluteURL(c.URL, res.Location)
 	if err != nil {
 		return err
 	}
@@ -357,7 +376,7 @@ func (c *Client) postOffer(
 		}
 	}
 
-	sdp, err := io.ReadAll(&customLimitReader{res.Body, maxInboundSDPSize})
+	sdp, err := io.ReadAll(&limitedreader.Reader{R: res.Body, N: maxInboundSDPSize})
 	if err != nil {
 		return nil, err
 	}

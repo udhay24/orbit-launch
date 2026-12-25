@@ -3,7 +3,6 @@ package base
 import (
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 )
 
@@ -18,16 +17,10 @@ const (
 // control attributes.
 type URL url.URL
 
-var escapeRegexp = regexp.MustCompile(`^(.+?)://(.*?)@(.*?)/(.*?)$`)
-
 // ParseURL parses a RTSP URL.
 func ParseURL(s string) (*URL, error) {
-	// https://github.com/golang/go/issues/30611
-	m := escapeRegexp.FindStringSubmatch(s)
-	if m != nil {
-		m[3] = strings.ReplaceAll(m[3], "%25", "%")
-		m[3] = strings.ReplaceAll(m[3], "%", "%25")
-		s = m[1] + "://" + m[2] + "@" + m[3] + "/" + m[4]
+	if !strings.HasPrefix(s, schemeRTSP+"://") && !strings.HasPrefix(s, schemeRTSPS+"://") {
+		return nil, fmt.Errorf("unsupported scheme")
 	}
 
 	u, err := url.Parse(s)
@@ -35,12 +28,8 @@ func ParseURL(s string) (*URL, error) {
 		return nil, err
 	}
 
-	if u.Scheme != schemeRTSP && u.Scheme != schemeRTSPS {
-		return nil, fmt.Errorf("unsupported scheme '%s'", u.Scheme)
-	}
-
-	if u.Opaque != "" {
-		return nil, fmt.Errorf("URLs with opaque data are not supported")
+	if u.Hostname() == "" {
+		return nil, fmt.Errorf("URLs without hostnames are not supported")
 	}
 
 	if u.Fragment != "" {

@@ -34,6 +34,10 @@ udpMaxPayloadSize: 1452
 # This can be increased to decrease packet losses.
 # It defaults to the default value of the operating system.
 udpReadBufferSize: 0
+# Size of the write buffer of every UDP socket.
+# This can be increased to decrease packet losses.
+# It defaults to the default value of the operating system.
+udpWriteBufferSize: 0
 
 # Command to run when a client connects to the server.
 # This is terminated with SIGINT when a client disconnects from the server.
@@ -69,7 +73,7 @@ authInternalUsers:
   ips: []
   # Permissions.
   permissions:
-    # Available actions are: publish, read, playback, api, metrics, pprof.
+    # Available actions are: publish, read, playback, api, metrics, pprof, ui.
   - action: publish
     # Paths can be set to further restrict access to a specific path.
     # An empty path means any path.
@@ -101,8 +105,8 @@ authHTTPAddress:
 # If the HTTP authentication URL has a self-signed or invalid certificate,
 # you can provide the fingerprint of the certificate in order to
 # validate it anyway. It can be obtained by running:
-# openssl s_client -connect auth_http_domain:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
-# openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
+# openssl s_client -connect auth_http_domain:443 </dev/null 2>/dev/null \
+#   | openssl x509 -noout -fingerprint -sha256 | cut -d '=' -f 2 | tr -d ':'
 authHTTPFingerprint:
 # Actions to exclude from HTTP-based authentication.
 # Format is the same as the one of user permissions.
@@ -130,8 +134,8 @@ authJWTJWKS:
 # If the JWKS URL has a self-signed or invalid certificate,
 # you can provide the fingerprint of the certificate in order to
 # validate it anyway. It can be obtained by running:
-# openssl s_client -connect jwt_jwks_domain:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
-# openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
+# openssl s_client -connect jwt_jwks_domain:443 </dev/null 2>/dev/null \
+#   | openssl x509 -noout -fingerprint -sha256 | cut -d '=' -f 2 | tr -d ':'
 authJWTJWKSFingerprint:
 # name of the claim that contains permissions.
 authJWTClaimKey: mediamtx_permissions
@@ -147,6 +151,46 @@ authJWTExclude:
 # allow passing the JWT through query parameters of HTTP requests (i.e. ?jwt=JWT).
 # This is a security risk and will be disabled in the future.
 authJWTInHTTPQuery: true
+# Expected issuer (iss) claim in the JWT. Leave empty to skip validation.
+authJWTIssuer:
+# Expected audience (aud) claim in the JWT. Leave empty to skip validation.
+authJWTAudience:
+
+###############################################
+# Global settings -> Web UI
+
+# Enable the embedded Web UI server. Requires api, pprof and playback to be enabled.
+# HTTPS is always required.
+ui: false
+# Address of the TCP/HTTPS listener, with a fixed port. When MoQ is enabled,
+# the same address is used for the UDP/HTTP3 listener serving WebTransport at /moq.
+uiAddress: :8050
+# Paths to the TLS private key and certificate. With the default pair,
+# a self-signed certificate and key are generated if the files are missing.
+uiServerKey: auto.key
+uiServerCert: auto.crt
+# Protocol used by the UI to show live streams: moq, hls or webrtc.
+uiLiveProtocol: webrtc
+# Number of rows and columns on the "All streams" page.
+uiAllStreamsRows: 2
+uiAllStreamsCols: 2
+# MediaMTX host shown by the UI in RTSP, RTMP and SRT instructions.
+# When empty, the host is the one of the UI.
+uiHost: ""
+# Named views in the Streams menu. The name "all" is reserved.
+# Each view defaults to 2 rows and 2 columns. Each path has a name and
+# optional rows and cols spans, each defaulting to 1.
+# Example:
+# uiViews:
+#   - name: Lobby
+#     rows: 2
+#     cols: 2
+#     paths:
+#       - name: cam1
+#         rows: 1
+#         cols: 2
+#       - name: cam2
+uiViews: []
 
 ###############################################
 # Global settings -> Control API
@@ -441,6 +485,9 @@ webrtcTrackGatherTimeout: 2s
 srt: true
 # Address of the SRT listener.
 srtAddress: :8890
+# Minimum latency of SRT connections, applied to both publishers and readers.
+# The latency of each connection is the greatest between this value and the one requested by the client.
+srtMinLatency: 120ms
 
 ###############################################
 # Global settings -> Stream registry
@@ -585,8 +632,8 @@ pathDefaults:
   # * rtsps+ws://user:pass@host:port/path -> the stream is pulled from another RTSP server / camera, with secure WebSocket tunneling
   # * rtmp://user:pass@host:port/path#streamKey -> the stream is pulled from another RTMP server / camera
   # * rtmps://user:pass@host:port/path#streamKey -> the stream is pulled from another RTMP server / camera with RTMPS
-  # * http://user:pass@host:port/stream.m3u8 -> the stream is pulled from another HLS server / camera
-  # * https://user:pass@host:port/stream.m3u8 -> the stream is pulled from another HLS server / camera with HTTPS
+  # * hls://user:pass@host:port/stream.m3u8 -> the stream is pulled from another HLS server / camera
+  # * hlss://user:pass@host:port/stream.m3u8 -> the stream is pulled from another HLS server / camera with HTTPS
   # * udp+mpegts://ip:port -> the stream is pulled from MPEG-TS over UDP, by listening on the specified address
   # * unix+mpegts://socketPath -> the stream is pulled from MPEG-TS over a Unix socket
   # * udp+rtp://ip:port -> the stream is pulled from RTP over UDP, by listening on the specified address
@@ -602,9 +649,7 @@ pathDefaults:
   source: publisher
   # If the source is a URL, and the source TLS certificate is self-signed
   # or invalid, you can provide the fingerprint of the certificate in order to
-  # validate it anyway. It can be obtained by running:
-  # openssl s_client -connect source_ip:source_port </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
-  # openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
+  # validate it anyway. Take a look at the documentation to get it.
   sourceFingerprint:
   # If the source is a URL, it will be pulled only when at least
   # one reader is connected, saving bandwidth.
@@ -650,6 +695,10 @@ pathDefaults:
     # forward destination. This can be:
     # * rtsp://user:pass@host:port/path -> the stream is forwarded to another RTSP server
     # * rtsps://user:pass@host:port/path -> the stream is forwarded to another RTSP server with RTSPS
+    # * rtsp+http://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with HTTP tunneling
+    # * rtsps+http://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with HTTPS tunneling
+    # * rtsp+ws://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with WebSocket tunneling
+    # * rtsps+ws://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with secure WebSocket tunneling
     # * rtmp://user:pass@host:port/path#streamKey -> the stream is forwarded to another RTMP server
     # * rtmps://user:pass@host:port/path#streamKey -> the stream is forwarded to another RTMP server with RTMPS
     # * srt://host:port?streamid=streamid -> the stream is forwarded to another SRT server
@@ -662,9 +711,10 @@ pathDefaults:
     # - dest:
     #   # If the destination TLS certificate is self-signed
     #   # or invalid, you can provide the fingerprint of the certificate in order to
-    #   # validate it anyway. It can be obtained by running:
-    #   # openssl s_client -connect dest_ip:dest_port </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
-    #   # openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
+    #   # validate it anyway. For TLS over TCP, run:
+    #   # openssl s_client -connect dest_host:dest_port </dev/null 2>/dev/null \
+    #   #   | openssl x509 -noout -fingerprint -sha256 | cut -d '=' -f 2 | tr -d ':'
+    #   # For Media-over-QUIC, see the QUIC command in the MoQ forwarding guide.
     #   destFingerprint:
     #   # Transport protocol used when forwarding with Media-over-QUIC. available values are "quic", "webtransport".
     #   moqTransport: quic

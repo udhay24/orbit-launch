@@ -24,7 +24,6 @@ import (
 type parent interface {
 	logger.Writer
 	SetReady(req defs.PathSourceStaticSetReadyReq) defs.PathSourceStaticSetReadyRes
-	SetNotReady(req defs.PathSourceStaticSetNotReadyReq)
 }
 
 // Source is a HLS static source.
@@ -46,13 +45,14 @@ func (*Source) Info() defs.StaticSourceInfo {
 
 // Run implements StaticSource.
 func (s *Source) Run(params defs.StaticSourceRunParams) error {
-	var subStream *stream.SubStream
+	sourceURL := params.ResolvedSource
+	if rest, ok := strings.CutPrefix(sourceURL, "hls://"); ok {
+		sourceURL = "http://" + rest
+	} else if rest, ok = strings.CutPrefix(sourceURL, "hlss://"); ok {
+		sourceURL = "https://" + rest
+	}
 
-	defer func() {
-		if subStream != nil {
-			s.Parent.SetNotReady(defs.PathSourceStaticSetNotReadyReq{})
-		}
-	}()
+	var subStream *stream.SubStream
 
 	decodeErrors := &errordumper.Dumper{
 		OnReport: func(val uint64, last error) {
@@ -74,7 +74,7 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 
 	if s.DumpPackets {
 		var proto string
-		if strings.HasPrefix(params.ResolvedSource, "https") {
+		if strings.HasPrefix(sourceURL, "https://") {
 			proto = "hlss"
 		} else {
 			proto = "hls"
@@ -96,7 +96,7 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 
 	var c *gohlslib.Client
 	c = &gohlslib.Client{
-		URI: params.ResolvedSource,
+		URI: sourceURL,
 		HTTPClient: &http.Client{
 			Timeout:   time.Duration(s.ReadTimeout),
 			Transport: &httpp.LoggerTransport{Transport: tr, Log: s},

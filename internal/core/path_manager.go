@@ -56,8 +56,18 @@ func pathConfCanBeUpdated(oldPathConf *conf.Path, newPathConf *conf.Path) bool {
 	return newPathConf.Equal(clone)
 }
 
+func availablePaths(paths map[string]*path) []defs.Path {
+	var ret []defs.Path
+	for _, pa := range paths {
+		if pa.available {
+			ret = append(ret, pa)
+		}
+	}
+	return ret
+}
+
 type pathSetHLSServerRes struct {
-	readyPaths []defs.Path
+	availablePaths []defs.Path
 }
 
 type pathSetHLSServerReq struct {
@@ -100,8 +110,9 @@ type pathManager struct {
 	writeTimeout        conf.Duration
 	writeQueueSize      int
 	udpReadBufferSize   uint
+	udpWriteBufferSize  uint
 	udpMaxPayloadSize   int
-	rtpMaxPayloadSize   int
+	rtspEncryption      conf.Encryption
 	supportsIPv6        bool
 	pathConfs           map[string]*conf.Path
 	authManager         pathManagerAuthManager
@@ -130,8 +141,8 @@ type pathManager struct {
 	chSetStreamRegistry   chan pathSetStreamRegistryReq
 	chRemovePath          chan *path
 	chClosePathIfIdle     chan *path
-	chSetPathReady        chan *path
-	chSetPathNotReady     chan *path
+	chSetPathAvailable    chan *path
+	chSetPathNotAvailable chan *path
 	chFindPathConf        chan defs.PathFindPathConfReq
 	chDescribe            chan defs.PathDescribeReq
 	chAddReader           chan defs.PathAddReaderReq
@@ -154,8 +165,8 @@ func (pm *pathManager) initialize() {
 	pm.chSetStreamRegistry = make(chan pathSetStreamRegistryReq)
 	pm.chRemovePath = make(chan *path)
 	pm.chClosePathIfIdle = make(chan *path)
-	pm.chSetPathReady = make(chan *path)
-	pm.chSetPathNotReady = make(chan *path)
+	pm.chSetPathAvailable = make(chan *path)
+	pm.chSetPathNotAvailable = make(chan *path)
 	pm.chFindPathConf = make(chan defs.PathFindPathConfReq)
 	pm.chDescribe = make(chan defs.PathDescribeReq)
 	pm.chAddReader = make(chan defs.PathAddReaderReq)
@@ -208,8 +219,7 @@ outer:
 			pm.doReloadConf(newPaths)
 
 		case req := <-pm.chSetHLSServer:
-			readyPaths := pm.doSetHLSServer(req.s)
-			req.res <- pathSetHLSServerRes{readyPaths: readyPaths}
+			pm.doSetHLSServer(req)
 
 		case req := <-pm.chSetStreamRegistry:
 			names := pm.doSetStreamRegistry(req.sr)
@@ -217,7 +227,7 @@ outer:
 
 		case pa := <-pm.chRemovePath:
 			if pa2, ok := pm.paths[pa.name]; ok && pa2 == pa {
-				if pa.ready && pm.streamRegistry != nil {
+				if pa.available && pm.streamRegistry != nil {
 					pm.streamRegistry.Deregister(pa.name)
 				}
 				delete(pm.paths, pa.name)
@@ -228,11 +238,11 @@ outer:
 				pm.doClosePath(pa)
 			}
 
-		case pa := <-pm.chSetPathReady:
-			pm.doSetPathReady(pa)
+		case pa := <-pm.chSetPathAvailable:
+			pm.doSetPathAvailable(pa)
 
-		case pa := <-pm.chSetPathNotReady:
-			pm.doSetPathNotReady(pa)
+		case pa := <-pm.chSetPathNotAvailable:
+			pm.doSetPathNotAvailable(pa)
 
 		case req := <-pm.chFindPathConf:
 			pm.doFindPathConf(req)
@@ -334,23 +344,19 @@ func (pm *pathManager) doReloadConf(newPaths map[string]*conf.Path) {
 }
 
 func (pm *pathManager) doClosePath(pa *path) {
+	if pm.hlsServer != nil {
+		pm.hlsServer.PathNotAvailable(pa)
+	}
+
 	delete(pm.paths, pa.name)
 	pa.close()
 	pa.wait() // avoid conflicts between sources
 }
 
-func (pm *pathManager) doSetHLSServer(m *hls.Server) []defs.Path {
-	pm.hlsServer = m
+func (pm *pathManager) doSetHLSServer(req pathSetHLSServerReq) {
+	pm.hlsServer = req.s
 
-	var ret []defs.Path
-
-	for _, pa := range pm.paths {
-		if pa.ready {
-			ret = append(ret, pa)
-		}
-	}
-
-	return ret
+	req.res <- pathSetHLSServerRes{availablePaths: availablePaths(pm.paths)}
 }
 
 func (pm *pathManager) doSetStreamRegistry(sr pathManagerStreamRegistry) []string {
@@ -358,7 +364,7 @@ func (pm *pathManager) doSetStreamRegistry(sr pathManagerStreamRegistry) []strin
 
 	var ret []string
 	for name, pa := range pm.paths {
-		if pa.ready {
+		if pa.available {
 			ret = append(ret, name)
 		}
 	}
@@ -366,15 +372,15 @@ func (pm *pathManager) doSetStreamRegistry(sr pathManagerStreamRegistry) []strin
 	return ret
 }
 
-func (pm *pathManager) doSetPathReady(pa *path) {
+func (pm *pathManager) doSetPathAvailable(pa *path) {
 	if pa2, ok := pm.paths[pa.name]; !ok || pa2 != pa {
 		return
 	}
 
-	pm.paths[pa.name].ready = true
+	pm.paths[pa.name].available = true
 
 	if pm.hlsServer != nil {
-		pm.hlsServer.PathReady(pa)
+		pm.hlsServer.PathAvailable(pa)
 	}
 
 	if pm.streamRegistry != nil {
@@ -387,15 +393,15 @@ func (pm *pathManager) doSetPathReady(pa *path) {
 	}
 }
 
-func (pm *pathManager) doSetPathNotReady(pa *path) {
+func (pm *pathManager) doSetPathNotAvailable(pa *path) {
 	if pa2, ok := pm.paths[pa.name]; !ok || pa2 != pa {
 		return
 	}
 
-	pm.paths[pa.name].ready = false
+	pm.paths[pa.name].available = false
 
 	if pm.hlsServer != nil {
-		pm.hlsServer.PathNotReady(pa)
+		pm.hlsServer.PathNotAvailable(pa)
 	}
 
 	if pm.streamRegistry != nil {
@@ -496,7 +502,7 @@ func (pm *pathManager) doAddPublisher(req defs.PathAddPublisherReq) {
 		return
 	}
 
-	if req.ConfToCompare != nil && !pathConf.Equal(req.ConfToCompare) {
+	if req.ConfToMatch != nil && !pathConf.Equal(req.ConfToMatch) {
 		req.Res <- defs.PathAddPublisherRes{Err: fmt.Errorf("configuration has changed")}
 		return
 	}
@@ -585,23 +591,24 @@ func (pm *pathManager) createPath(
 	matches []string,
 ) {
 	pa := &path{
-		parentCtx:         pm.ctx,
-		logLevel:          pm.logLevel,
-		dumpPackets:       pm.dumpPackets,
-		rtspAddress:       pm.rtspAddress,
-		readTimeout:       pm.readTimeout,
-		writeTimeout:      pm.writeTimeout,
-		writeQueueSize:    pm.writeQueueSize,
-		udpReadBufferSize: pm.udpReadBufferSize,
-		udpMaxPayloadSize: pm.udpMaxPayloadSize,
-		rtpMaxPayloadSize: pm.rtpMaxPayloadSize,
-		supportsIPv6:      pm.supportsIPv6,
-		conf:              pathConf,
-		name:              name,
-		matches:           matches,
-		wg:                &pm.wg,
-		externalCmdPool:   pm.externalCmdPool,
-		parent:            pm,
+		parentCtx:          pm.ctx,
+		logLevel:           pm.logLevel,
+		dumpPackets:        pm.dumpPackets,
+		rtspAddress:        pm.rtspAddress,
+		readTimeout:        pm.readTimeout,
+		writeTimeout:       pm.writeTimeout,
+		writeQueueSize:     pm.writeQueueSize,
+		udpReadBufferSize:  pm.udpReadBufferSize,
+		udpWriteBufferSize: pm.udpWriteBufferSize,
+		udpMaxPayloadSize:  pm.udpMaxPayloadSize,
+		rtspEncryption:     pm.rtspEncryption,
+		supportsIPv6:       pm.supportsIPv6,
+		conf:               pathConf,
+		name:               name,
+		matches:            matches,
+		wg:                 &pm.wg,
+		externalCmdPool:    pm.externalCmdPool,
+		parent:             pm,
 	}
 	pa.initialize()
 	pm.paths[name] = pa
@@ -615,19 +622,19 @@ func (pm *pathManager) ReloadPathConfs(pathConfs map[string]*conf.Path) {
 	}
 }
 
-// setPathReady is called by path.
-func (pm *pathManager) setPathReady(pa *path) {
+// setPathAvailable is called by path.
+func (pm *pathManager) setPathAvailable(pa *path) {
 	select {
-	case pm.chSetPathReady <- pa:
+	case pm.chSetPathAvailable <- pa:
 	case <-pm.ctx.Done():
 	case <-pa.ctx.Done(): // in case pathManager is blocked by path.wait()
 	}
 }
 
-// setPathNotReady is called by path.
-func (pm *pathManager) setPathNotReady(pa *path) {
+// setPathNotAvailable is called by path.
+func (pm *pathManager) setPathNotAvailable(pa *path) {
 	select {
-	case pm.chSetPathNotReady <- pa:
+	case pm.chSetPathNotAvailable <- pa:
 	case <-pm.ctx.Done():
 	case <-pa.ctx.Done(): // in case pathManager is blocked by path.wait()
 	}
@@ -827,7 +834,7 @@ func (pm *pathManager) SetHLSServer(s *hls.Server) []defs.Path {
 	select {
 	case pm.chSetHLSServer <- req:
 		res := <-req.res
-		return res.readyPaths
+		return res.availablePaths
 
 	case <-pm.ctx.Done():
 		return nil
@@ -897,6 +904,52 @@ func (pm *pathManager) APIPathsGet(name string) (*defs.APIPath, error) {
 
 		data, err := res.path.APIPathsGet(req)
 		return data, err
+
+	case <-pm.ctx.Done():
+		return nil, fmt.Errorf("terminated")
+	}
+}
+
+// APIReadersList implements defs.APIPathManager.
+func (pm *pathManager) APIReadersList(name string) (*defs.APIPathReaderList, error) {
+	readers, err := pm.apiPathReaders(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return &defs.APIPathReaderList{Items: readers}, nil
+}
+
+// APIReadersGet implements defs.APIPathManager.
+func (pm *pathManager) APIReadersGet(name string, id string) (*defs.APIPathReader, error) {
+	readers, err := pm.apiPathReaders(name)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, r := range readers {
+		if r.ID == id {
+			return &r, nil
+		}
+	}
+
+	return nil, defs.ErrPathReaderNotFound
+}
+
+func (pm *pathManager) apiPathReaders(name string) ([]defs.APIPathReader, error) {
+	req := pathAPIPathsGetReq{
+		name: name,
+		res:  make(chan pathAPIPathsGetRes),
+	}
+
+	select {
+	case pm.chAPIPathsGet <- req:
+		res := <-req.res
+		if res.err != nil {
+			return nil, res.err
+		}
+
+		return res.path.APIReadersList()
 
 	case <-pm.ctx.Done():
 		return nil, fmt.Errorf("terminated")

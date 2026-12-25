@@ -15,6 +15,7 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/pion/rtp"
 
+	"github.com/bluenviron/mediamtx/internal/conf"
 	"github.com/bluenviron/mediamtx/internal/defs"
 	"github.com/bluenviron/mediamtx/internal/logger"
 	"github.com/bluenviron/mediamtx/internal/stream"
@@ -22,8 +23,21 @@ import (
 )
 
 const (
+	rtpHeaderSize      = 12
+	srtpAuthTagSize    = 10
 	pauseBetweenErrors = 1 * time.Second
 )
+
+func rtspRTPMaxUnencryptedPacketSize(udpMaxPayloadSize int, rtspEncryption conf.Encryption) int {
+	if rtspEncryption == conf.EncryptionOptional || rtspEncryption == conf.EncryptionStrict {
+		return udpMaxPayloadSize - srtpAuthTagSize
+	}
+	return udpMaxPayloadSize
+}
+
+func rtspRTPMaxPayloadSize(udpMaxPayloadSize int, rtspEncryption conf.Encryption) int {
+	return rtspRTPMaxUnencryptedPacketSize(udpMaxPayloadSize, rtspEncryption) - rtpHeaderSize
+}
 
 type secondaryReader struct {
 	ctx       context.Context
@@ -96,7 +110,7 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 	if p.Codec == "hardwareH264" || p.Codec == "softwareH264" {
 		encH264 := &rtph264.Encoder{
 			PayloadType:       96,
-			PayloadMaxSize:    s.RTPMaxPayloadSize,
+			PayloadMaxSize:    rtspRTPMaxPayloadSize(s.UDPMaxPayloadSize, s.RTSPEncryption),
 			PacketizationMode: 1,
 		}
 		err := encH264.Init()
@@ -115,7 +129,7 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 		}
 	} else {
 		encMJPEG := &rtpmjpeg.Encoder{
-			PayloadMaxSize: s.RTPMaxPayloadSize,
+			PayloadMaxSize: rtspRTPMaxPayloadSize(s.UDPMaxPayloadSize, s.RTSPEncryption),
 		}
 		err := encMJPEG.Init()
 		if err != nil {
@@ -129,7 +143,9 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 
 	var subStream *stream.SubStream
 
-	initializeSubStream := func() {
+	setReadyErr := make(chan error, 1)
+
+	initializeSubStream := func() bool {
 		if subStream == nil {
 			res := s.Parent.SetReady(defs.PathSourceStaticSetReadyReq{
 				Desc:          &description.Session{Medias: medias},
@@ -137,15 +153,23 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 				ReplaceNTP:    false,
 			})
 			if res.Err != nil {
-				panic("should not happen")
+				select {
+				case setReadyErr <- res.Err:
+				default:
+				}
+				return false
 			}
 
 			subStream = res.SubStream
 		}
+
+		return true
 	}
 
 	onData := func(pts int64, ntp time.Time, au []byte) {
-		initializeSubStream()
+		if !initializeSubStream() {
+			return
+		}
 
 		pkts, err2 := encode(au)
 		if err2 != nil {
@@ -171,7 +195,7 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 		if p.SecondaryCodec == "hardwareH264" || p.SecondaryCodec == "softwareH264" {
 			secondaryEncH264 := &rtph264.Encoder{
 				PayloadType:       96,
-				PayloadMaxSize:    s.RTPMaxPayloadSize,
+				PayloadMaxSize:    rtspRTPMaxPayloadSize(s.UDPMaxPayloadSize, s.RTSPEncryption),
 				PacketizationMode: 1,
 			}
 			err := secondaryEncH264.Init()
@@ -190,7 +214,7 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 			}
 		} else {
 			secondaryEncMJPEG := &rtpmjpeg.Encoder{
-				PayloadMaxSize: s.RTPMaxPayloadSize,
+				PayloadMaxSize: rtspRTPMaxPayloadSize(s.UDPMaxPayloadSize, s.RTSPEncryption),
 			}
 			err := secondaryEncMJPEG.Init()
 			if err != nil {
@@ -203,7 +227,9 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 		}
 
 		onDataSecondary = func(pts int64, ntp time.Time, au []byte) {
-			initializeSubStream()
+			if !initializeSubStream() {
+				return
+			}
 
 			pkts, err2 := encodeSecondary(au)
 			if err2 != nil {
@@ -224,12 +250,6 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 		}
 	}
 
-	defer func() {
-		if subStream != nil {
-			s.Parent.SetNotReady(defs.PathSourceStaticSetNotReadyReq{})
-		}
-	}()
-
 	cam := &camera{
 		params:          p,
 		onData:          onData,
@@ -249,6 +269,9 @@ func (s *Source) runPrimary(params defs.StaticSourceRunParams) error {
 	for {
 		select {
 		case err = <-cameraErr:
+			return err
+
+		case err = <-setReadyErr:
 			return err
 
 		case cnf := <-params.ReloadConf:

@@ -38,6 +38,12 @@ func TestHandlerOriginAddAllowOriginHeader(t *testing.T) {
 			expected:       "https://example.com",
 		},
 		{
+			name:           "everything allowed, null origin",
+			origin:         "null",
+			allowedOrigins: []string{"*"},
+			expected:       "null",
+		},
+		{
 			name:           "allowed",
 			origin:         "https://example.org",
 			allowedOrigins: []string{"http://example.com", "https://example.org"},
@@ -112,15 +118,69 @@ func TestHandlerOriginBlockPostRequests(t *testing.T) {
 		called         bool
 	}{
 		{
-			name:           "without fetch metadata",
+			name:           "without browser headers",
 			expectedStatus: http.StatusOK,
 			called:         true,
+		},
+		{
+			name:           "same origin without fetch metadata",
+			origin:         "http://backend.example",
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "allowed origin without fetch metadata",
+			origin:         "https://example.com",
+			allowedOrigins: []string{"https://example.com"},
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "foreign origin without fetch metadata",
+			origin:         "https://example.com",
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "same host with different port",
+			origin:         "http://backend.example:8080",
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "same host with different scheme",
+			origin:         "https://backend.example",
+			expectedStatus: http.StatusForbidden,
 		},
 		{
 			name:           "same-origin without origin",
 			fetchSite:      "same-origin",
 			expectedStatus: http.StatusOK,
 			called:         true,
+		},
+		{
+			name:           "same-origin with public origin behind a proxy",
+			fetchSite:      "same-origin",
+			origin:         "https://video.example.com",
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "same-origin with null origin",
+			fetchSite:      "same-origin",
+			origin:         "null",
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "same-site with origin matching the backend",
+			fetchSite:      "same-site",
+			origin:         "http://backend.example",
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "cross-site with origin matching the backend",
+			fetchSite:      "cross-site",
+			origin:         "http://backend.example",
+			expectedStatus: http.StatusForbidden,
 		},
 		{
 			name:           "same-site with allowed origin",
@@ -198,6 +258,40 @@ func TestHandlerOriginBlockPostRequests(t *testing.T) {
 			expectedStatus: http.StatusOK,
 			called:         true,
 		},
+		{
+			name:           "cross-site without origin, everything allowed",
+			fetchSite:      "cross-site",
+			allowedOrigins: []string{"*"},
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "cross-site with null origin, everything allowed",
+			fetchSite:      "cross-site",
+			origin:         "null",
+			allowedOrigins: []string{"*"},
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "null origin without fetch metadata",
+			origin:         "null",
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "null origin without fetch metadata, everything allowed",
+			origin:         "null",
+			allowedOrigins: []string{"*"},
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
+		{
+			name:           "malformed origin without fetch metadata, everything allowed",
+			origin:         "://example.com",
+			allowedOrigins: []string{"*"},
+			expectedStatus: http.StatusOK,
+			called:         true,
+		},
 	} {
 		t.Run(ca.name, func(t *testing.T) {
 			called := false
@@ -223,9 +317,14 @@ func TestHandlerOriginBlockPostRequests(t *testing.T) {
 
 			req, err := http.NewRequest(http.MethodPost, "http://localhost:4555", nil)
 			require.NoError(t, err)
+			req.Host = "backend.example"
 
-			req.Header.Set("Origin", ca.origin)
-			req.Header.Set("Sec-Fetch-Site", ca.fetchSite)
+			if ca.origin != "" {
+				req.Header.Set("Origin", ca.origin)
+			}
+			if ca.fetchSite != "" {
+				req.Header.Set("Sec-Fetch-Site", ca.fetchSite)
+			}
 
 			res, err := hc.Do(req)
 			require.NoError(t, err)

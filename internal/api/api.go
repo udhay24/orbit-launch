@@ -63,7 +63,8 @@ type apiStreamRegistry interface {
 type apiParent interface {
 	logger.Writer
 	OnFatalError(context.Context, error)
-	APIConfigSnapshot() *conf.Conf
+	APIConfigUnredactedSnapshot() *conf.Conf
+	APIConfigRedactedSnapshot() *conf.Conf
 	APIConfigGlobalPatch(context.Context, conf.OptionalGlobal) error
 	APIConfigPathDefaultsPatch(context.Context, conf.OptionalPath) error
 	APIConfigPathsAdd(context.Context, string, conf.OptionalPath) error
@@ -104,14 +105,10 @@ type API struct {
 	Parent         apiParent
 
 	httpServer *httpp.Server
-	ctx        context.Context
-	ctxCancel  func()
 }
 
 // Initialize initializes API.
 func (a *API) Initialize() error {
-	a.ctx, a.ctxCancel = context.WithCancel(context.Background())
-
 	router := gin.New()
 	router.SetTrustedProxies(a.TrustedProxies.ToTrustedProxies()) //nolint:errcheck
 	router.Use(a.middlewarePreflightRequests)
@@ -149,6 +146,8 @@ func (a *API) Initialize() error {
 
 	group.GET("/paths/list", a.onPathsList)
 	group.GET("/paths/get/*name", a.onPathsGet)
+	group.GET("/paths/readers/list", a.onPathReadersList)
+	group.GET("/paths/readers/get", a.onPathReadersGet)
 	group.GET("/paths/forward-dests/list", a.onForwardDestsList)
 	group.GET("/paths/forward-dests/get", a.onForwardDestsGet)
 	group.GET("/paths/static-sources/get/*name", a.onStaticSourcesGet)
@@ -175,6 +174,7 @@ func (a *API) Initialize() error {
 	if !interfaceIsEmpty(a.RTSPServer) {
 		group.GET("/rtsp/conns/list", a.onRTSPConnsList)
 		group.GET("/rtsp/conns/get/:id", a.onRTSPConnsGet)
+		group.POST("/rtsp/conns/kick/:id", a.onRTSPConnsKick)
 		group.GET("/rtsp/sessions/list", a.onRTSPSessionsList)
 		group.GET("/rtsp/sessions/get/:id", a.onRTSPSessionsGet)
 		group.POST("/rtsp/sessions/kick/:id", a.onRTSPSessionsKick)
@@ -190,6 +190,7 @@ func (a *API) Initialize() error {
 	if !interfaceIsEmpty(a.RTSPSServer) {
 		group.GET("/rtsps/conns/list", a.onRTSPSConnsList)
 		group.GET("/rtsps/conns/get/:id", a.onRTSPSConnsGet)
+		group.POST("/rtsps/conns/kick/:id", a.onRTSPSConnsKick)
 		group.GET("/rtsps/sessions/list", a.onRTSPSSessionsList)
 		group.GET("/rtsps/sessions/get/:id", a.onRTSPSSessionsGet)
 		group.POST("/rtsps/sessions/kick/:id", a.onRTSPSSessionsKick)
@@ -284,7 +285,6 @@ func (a *API) Initialize() error {
 	}
 	err := a.httpServer.Initialize()
 	if err != nil {
-		a.ctxCancel()
 		return err
 	}
 
@@ -299,11 +299,14 @@ func (a *API) Initialize() error {
 	return nil
 }
 
+// HTTPHandler returns the HTTP handler for a mounted listener.
+func (a *API) HTTPHandler() http.Handler {
+	return a.httpServer.HTTPHandler()
+}
+
 // Close closes the API.
 func (a *API) Close() {
 	a.Log(logger.Info, "closing")
-
-	a.ctxCancel()
 
 	a.httpServer.Close()
 
@@ -334,8 +337,9 @@ func (a *API) writeError(ctx *gin.Context, status int, err error) {
 func (a *API) writeConfigWriteError(ctx *gin.Context, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
-		a.writeError(ctx, http.StatusServiceUnavailable, fmt.Errorf("API is closing, retry"))
-	case errors.Is(err, conf.ErrPathNotFound):
+		a.writeError(ctx, http.StatusServiceUnavailable, err)
+	case errors.Is(err, conf.ErrPathNotFound),
+		errors.Is(err, conf.ErrAuthInternalUserNotFound):
 		a.writeError(ctx, http.StatusNotFound, err)
 	default:
 		a.writeError(ctx, http.StatusBadRequest, err)

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -17,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bluenviron/gortsplib/v5/pkg/readbuffer"
+	"github.com/bluenviron/gortsplib/v5/pkg/udpbufsize"
 	"github.com/google/uuid"
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
@@ -60,8 +61,7 @@ func randInt63() (int64, error) {
 		return 0, err
 	}
 
-	return int64(uint64(b[0]&0b01111111)<<56 | uint64(b[1])<<48 | uint64(b[2])<<40 | uint64(b[3])<<32 |
-		uint64(b[4])<<24 | uint64(b[5])<<16 | uint64(b[6])<<8 | uint64(b[7])), nil
+	return int64(binary.BigEndian.Uint64(b[:]) & ((1 << 63) - 1)), nil
 }
 
 // https://cs.opensource.google/go/go/+/refs/tags/go1.20.4:src/math/rand/rand.go;l=119
@@ -200,9 +200,11 @@ type Server struct {
 	ReadTimeout                  conf.Duration
 	WriteTimeout                 conf.Duration
 	UDPReadBufferSize            uint
+	UDPWriteBufferSize           uint
 	LocalUDPAddress              string
 	LocalTCPAddress              string
 	SupportsIPv6                 bool
+	UDPMaxPayloadSize            int
 	IPsFromInterfaces            bool
 	IPsFromInterfacesList        []string
 	IPsFromInterfacesExcludeList []string
@@ -279,7 +281,10 @@ func (s *Server) Initialize() error {
 		return err
 	}
 
-	s.net = &webrtc.Net{UDPReadBufferSize: int(s.UDPReadBufferSize)}
+	s.net = &webrtc.Net{
+		UDPReadBufferSize:  int(s.UDPReadBufferSize),
+		UDPWriteBufferSize: int(s.UDPWriteBufferSize),
+	}
 
 	if s.LocalUDPAddress != "" {
 		s.udpMuxLn, err = net.ListenPacket(restrictnetwork.Restrict("udp", s.LocalUDPAddress))
@@ -290,7 +295,17 @@ func (s *Server) Initialize() error {
 		}
 
 		if s.UDPReadBufferSize != 0 {
-			err = readbuffer.SetReadBuffer(s.udpMuxLn.(*net.UDPConn), int(s.UDPReadBufferSize))
+			err = udpbufsize.SetReadSize(s.udpMuxLn.(*net.UDPConn), int(s.UDPReadBufferSize))
+			if err != nil {
+				s.udpMuxLn.Close()
+				s.httpServer.close()
+				ctxCancel()
+				return err
+			}
+		}
+
+		if s.UDPWriteBufferSize != 0 {
+			err = udpbufsize.SetWriteSize(s.udpMuxLn.(*net.UDPConn), int(s.UDPWriteBufferSize))
 			if err != nil {
 				s.udpMuxLn.Close()
 				s.httpServer.close()
@@ -351,6 +366,11 @@ func (s *Server) Log(level logger.Level, format string, args ...any) {
 	s.Parent.Log(level, "[WebRTC] "+format, args...)
 }
 
+// HTTPHandler returns the HTTP handler for a mounted listener.
+func (s *Server) HTTPHandler() http.Handler {
+	return s.httpServer.inner.HTTPHandler()
+}
+
 // Close closes the server.
 func (s *Server) Close() {
 	s.Log(logger.Info, "closing")
@@ -389,6 +409,7 @@ outer:
 				iceUDPMux:                    s.iceUDPMux,
 				iceTCPMux:                    s.iceTCPMux,
 				supportsIPv6:                 s.SupportsIPv6,
+				udpMaxPayloadSize:            s.UDPMaxPayloadSize,
 				stunGatherTimeout:            s.STUNGatherTimeout,
 				handshakeTimeout:             s.HandshakeTimeout,
 				trackGatherTimeout:           s.TrackGatherTimeout,

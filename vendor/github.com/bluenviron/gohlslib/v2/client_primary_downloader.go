@@ -2,16 +2,36 @@ package gohlslib
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/limitedreader"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bluenviron/gohlslib/v2/pkg/playlist"
 )
+
+func clientAbsoluteURL(base *url.URL, relative string) (*url.URL, error) {
+	u, err := url.Parse(relative)
+	if err != nil {
+		return nil, err
+	}
+
+	// if "relative" is not a path but a full URL, pass through checks of hlsParseURL.
+	if u.IsAbs() {
+		u, err = hlsParseURL(relative)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return base.ResolveReference(u), nil
+}
 
 func checkSupport(codecs []string) bool {
 	for _, codec := range codecs {
@@ -65,7 +85,7 @@ func downloadPlaylist(
 		return nil, nil, fmt.Errorf("bad status code: %d", res.StatusCode)
 	}
 
-	byts, err := io.ReadAll(&customLimitReader{res.Body, clientMaxInboundPlaylistSize})
+	byts, err := io.ReadAll(&limitedreader.Reader{R: res.Body, N: clientMaxInboundPlaylistSize})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -116,10 +136,8 @@ func getRenditionsByGroup(
 	return ret
 }
 
-type clientPrimaryDownloaderClient interface {
+type clientPrimaryDownloaderParent interface {
 	setTracks([]*Track) (map[*Track]*clientTrack, error)
-	setTimeConv(ts clientTimeConv)
-	waitTimeConv(errGroupCtx context.Context) (clientTimeConv, bool)
 }
 
 type clientPrimaryDownloader struct {
@@ -134,12 +152,45 @@ type clientPrimaryDownloader struct {
 	onDownloadSegment         ClientOnDownloadSegmentFunc
 	onDownloadPart            ClientOnDownloadPartFunc
 	onDecodeError             ClientOnDecodeErrorFunc
-	client                    clientPrimaryDownloaderClient
+	parent                    clientPrimaryDownloaderParent
 
-	clientTracks map[*Track]*clientTrack
+	clientTracks     map[*Track]*clientTrack
+	timeConv         clientTimeConv
+	timeConvReady    chan struct{}
+	chProcessorError chan error
 }
 
 func (d *clientPrimaryDownloader) initialize() {
+	d.chProcessorError = make(chan error)
+	d.timeConvReady = make(chan struct{})
+}
+
+func (d *clientPrimaryDownloader) setTimeConv(ts clientTimeConv) {
+	d.timeConv = ts
+
+	startSystem := time.Now()
+
+	for _, track := range d.clientTracks {
+		track.startSystem = startSystem
+	}
+
+	close(d.timeConvReady)
+}
+
+func (d *clientPrimaryDownloader) waitTimeConv(errGroupCtx context.Context) (clientTimeConv, bool) {
+	select {
+	case <-d.timeConvReady:
+		return d.timeConv, true
+	case <-errGroupCtx.Done():
+		return nil, false
+	}
+}
+
+func (d *clientPrimaryDownloader) onProcessorError(errGroupCtx context.Context, err error) {
+	select {
+	case d.chProcessorError <- err:
+	case <-errGroupCtx.Done():
+	}
 }
 
 func (d *clientPrimaryDownloader) run(errGroupCtx context.Context) error {
@@ -169,7 +220,7 @@ func (d *clientPrimaryDownloader) run(errGroupCtx context.Context) error {
 			playlistURL:              finalURL,
 			firstPlaylist:            plt,
 			errGroup:                 d.errGroup,
-			client:                   d.client,
+			parent:                   d,
 		}
 		stream.initialize()
 
@@ -204,7 +255,7 @@ func (d *clientPrimaryDownloader) run(errGroupCtx context.Context) error {
 			playlistURL:              u,
 			firstPlaylist:            nil,
 			errGroup:                 d.errGroup,
-			client:                   d.client,
+			parent:                   d,
 		}
 		stream.initialize()
 
@@ -245,7 +296,7 @@ func (d *clientPrimaryDownloader) run(errGroupCtx context.Context) error {
 						playlistURL:              u,
 						rendition:                pl,
 						errGroup:                 d.errGroup,
-						client:                   d.client,
+						parent:                   d,
 					}
 					renditionStream.initialize()
 
@@ -269,6 +320,10 @@ func (d *clientPrimaryDownloader) run(errGroupCtx context.Context) error {
 		case streamTracks := <-stream.chTracks:
 			tracks = append(tracks, streamTracks...)
 
+		case err = <-d.chProcessorError:
+			// a stream failed before providing its tracks
+			return err
+
 		case <-errGroupCtx.Done():
 			return fmt.Errorf("terminated")
 		}
@@ -278,26 +333,31 @@ func (d *clientPrimaryDownloader) run(errGroupCtx context.Context) error {
 		return fmt.Errorf("no supported tracks found")
 	}
 
-	d.clientTracks, err = d.client.setTracks(tracks)
+	d.clientTracks, err = d.parent.setTracks(tracks)
 	if err != nil {
 		return err
 	}
 
 	for _, stream := range streams {
+		ok := stream.startStreaming(errGroupCtx, d.clientTracks)
+		if !ok {
+			return fmt.Errorf("terminated")
+		}
+	}
+
+	// a real error in any stream terminates the client immediately,
+	// while the end of stream is reported only once all streams have ended.
+	for range streams {
 		select {
-		case stream.chStartStreaming <- d.clientTracks:
+		case err = <-d.chProcessorError:
+			if !errors.Is(err, ErrClientEOS) {
+				return err
+			}
+
 		case <-errGroupCtx.Done():
 			return fmt.Errorf("terminated")
 		}
 	}
 
-	for _, stream := range streams {
-		select {
-		case err = <-stream.chProcessorError:
-		case <-errGroupCtx.Done():
-			return fmt.Errorf("terminated")
-		}
-	}
-
-	return err
+	return ErrClientEOS
 }

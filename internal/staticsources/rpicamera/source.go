@@ -10,13 +10,13 @@ import (
 type parent interface {
 	logger.Writer
 	SetReady(req defs.PathSourceStaticSetReadyReq) defs.PathSourceStaticSetReadyRes
-	SetNotReady(req defs.PathSourceStaticSetNotReadyReq)
 	AddReader(req defs.PathAddReaderReq) (*defs.PathAddReaderRes, error)
 }
 
 // Source is a Raspberry Pi Camera static source.
 type Source struct {
-	RTPMaxPayloadSize int
+	UDPMaxPayloadSize int
+	RTSPEncryption    conf.Encryption
 	LogLevel          conf.LogLevel
 	Parent            parent
 }

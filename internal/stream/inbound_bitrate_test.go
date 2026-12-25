@@ -8,6 +8,8 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/stretchr/testify/require"
+
+	"github.com/bluenviron/mediamtx/internal/logger"
 )
 
 var bitrateStart = time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
@@ -101,6 +103,11 @@ func TestBitrateSamplerSamplesOnlyRegisteredMeters(t *testing.T) {
 	require.Nil(t, mb.bitrate())
 }
 
+// internal/test imports this package, so its NilLogger cannot be used here.
+type nilLogger struct{}
+
+func (nilLogger) Log(logger.Level, string, ...any) {}
+
 func TestStreamRegistersItsMeterUntilClosed(t *testing.T) {
 	strm := &Stream{
 		OrigDesc: &description.Session{Medias: []*description.Media{{
@@ -108,7 +115,7 @@ func TestStreamRegistersItsMeterUntilClosed(t *testing.T) {
 			Formats: []format.Format{&format.H264{PacketizationMode: 1}},
 		}}},
 		WriteQueueSize:    512,
-		RTPMaxPayloadSize: 1450,
+		UDPMaxPayloadSize: 1472,
 		Parent:            nilLogger{},
 	}
 	require.NoError(t, strm.Initialize())

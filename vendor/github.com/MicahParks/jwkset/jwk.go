@@ -3,9 +3,7 @@ package jwkset
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa"
+	"crypto"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -100,17 +98,14 @@ type JWKOptions struct {
 // NewJWKFromKey uses the given key and options to create a JWK. It is possible to provide a private key with an X.509
 // certificate, which will be validated to contain the correct public key.
 func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
+	alg, err := keyALG(key, options.Metadata.ALG)
+	if err != nil {
+		return JWK{}, err
+	}
+	options.Metadata.ALG = alg
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
-	}
-	switch key.(type) {
-	case ed25519.PrivateKey, ed25519.PublicKey:
-		if options.Metadata.ALG == "" {
-			options.Metadata.ALG = AlgEdDSA
-		} else if options.Metadata.ALG != AlgEdDSA {
-			return JWK{}, fmt.Errorf("%w: invalid ALG for Ed25519 key: %q", ErrOptions, options.Metadata.ALG)
-		}
 	}
 	j := JWK{
 		key:     key,
@@ -153,20 +148,22 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 		return JWK{}, fmt.Errorf("%w: no X.509 certificates provided", ErrOptions)
 	}
 	cert := options.X509.X5C[0]
-	marshal, err := keyMarshal(cert.PublicKey, options)
+	key, err := x509PublicKey(cert)
+	if err != nil {
+		return JWK{}, fmt.Errorf("failed to read X.509 public key: %w", err)
+	}
+	alg, err := keyALG(key, options.Metadata.ALG)
+	if err != nil {
+		return JWK{}, fmt.Errorf("%w: ALG in metadata does not match ALG in X.509 certificate: %w", ErrX509Mismatch, err)
+	}
+	options.Metadata.ALG = alg
+	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
 
-	if cert.PublicKeyAlgorithm == x509.Ed25519 {
-		if options.Metadata.ALG != "" && options.Metadata.ALG != AlgEdDSA {
-			return JWK{}, fmt.Errorf("%w: ALG in metadata does not match ALG in X.509 certificate", errors.Join(ErrOptions, ErrX509Mismatch))
-		}
-		options.Metadata.ALG = AlgEdDSA
-	}
-
 	j := JWK{
-		key:     options.X509.X5C[0].PublicKey,
+		key:     key,
 		marshal: marshal,
 		options: options,
 	}
@@ -258,38 +255,12 @@ func (j JWK) Validate() error {
 
 	if len(j.options.X509.X5C) > 0 {
 		cert := j.options.X509.X5C[0]
-		i := cert.PublicKey
-		switch k := j.key.(type) {
-		// ECDH keys are not used to sign certificates.
-		case *ecdsa.PublicKey:
-			pub, ok := i.(*ecdsa.PublicKey)
-			if !ok {
-				return fmt.Errorf("%w: Golang key is type *ecdsa.Public but X.509 public key was of type %T", errors.Join(ErrJWKValidation, ErrX509Mismatch), i)
-			}
-			if !k.Equal(pub) {
-				return fmt.Errorf("%w: Golang *ecdsa.PublicKey does not match the X.509 public key", errors.Join(ErrJWKValidation, ErrX509Mismatch))
-			}
-		case ed25519.PublicKey:
-			pub, ok := i.(ed25519.PublicKey)
-			if !ok {
-				return fmt.Errorf("%w: Golang key is type ed25519.PublicKey but X.509 public key was of type %T", errors.Join(ErrJWKValidation, ErrX509Mismatch), i)
-			}
-			if !bytes.Equal(k, pub) {
-				return fmt.Errorf("%w: Golang ed25519.PublicKey does not match the X.509 public key", errors.Join(ErrJWKValidation, ErrX509Mismatch))
-			}
-		case *rsa.PublicKey:
-			pub, ok := i.(*rsa.PublicKey)
-			if !ok {
-				return fmt.Errorf("%w: Golang key is type *rsa.PublicKey but X.509 public key was of type %T", errors.Join(ErrJWKValidation, ErrX509Mismatch), i)
-			}
-			if !k.Equal(pub) {
-				return fmt.Errorf("%w: Golang *rsa.PublicKey does not match the X.509 public key", errors.Join(ErrJWKValidation, ErrX509Mismatch))
-			}
-		default:
-			return fmt.Errorf("%w: Golang key is type %T, which is not supported, so it cannot be compared to given X.509 certificates", errors.Join(ErrJWKValidation, ErrUnsupportedKey, ErrX509Mismatch), j.key)
+		err := x509KeyMatch(j.key, cert)
+		if err != nil {
+			return err
 		}
 		if cert.PublicKeyAlgorithm == x509.Ed25519 {
-			if j.marshal.ALG != AlgEdDSA {
+			if j.marshal.ALG != AlgEdDSA && j.marshal.ALG != AlgEd25519 {
 				return fmt.Errorf("%w: ALG in marshal does not match ALG in X.509 certificate", errors.Join(ErrJWKValidation, ErrX509Mismatch))
 			}
 		}
@@ -405,6 +376,18 @@ func (j JWK) Validate() error {
 		if err != nil {
 			return fmt.Errorf("%w: K in marshal does not match K in marshalled", errors.Join(ErrJWKValidation, err))
 		}
+	case KtyAKP:
+		if j.marshal.ALG != marshalled.ALG {
+			return fmt.Errorf("%w: ALG in marshal does not match ALG in marshalled", ErrJWKValidation)
+		}
+		err = cmpBase64Octet(j.marshal.PUB, marshalled.PUB, j.options.Validate.StrictPadding)
+		if err != nil {
+			return fmt.Errorf("%w: PUB in marshal does not match PUB in marshalled", errors.Join(ErrJWKValidation, err))
+		}
+		err = cmpBase64Octet(j.marshal.PRIV, marshalled.PRIV, j.options.Validate.StrictPadding)
+		if err != nil {
+			return fmt.Errorf("%w: PRIV in marshal does not match PRIV in marshalled", errors.Join(ErrJWKValidation, err))
+		}
 	default:
 		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
 	}
@@ -444,6 +427,50 @@ func (j JWK) Validate() error {
 	}
 
 	return nil
+}
+
+// Thumbprint returns the RFC 7638 JWK thumbprint, hashed with h, as a base64url-encoded string. The hash function must
+// be linked into the binary, otherwise ErrOptions is returned.
+// https://www.rfc-editor.org/info/rfc7638
+func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
+	if !h.Available() {
+		return "", fmt.Errorf("%w: hash function %s is unavailable", ErrOptions, h)
+	}
+	_, oct := j.key.([]byte)
+	m, err := keyMarshal(j.key, JWKOptions{Marshal: JWKMarshalOptions{Private: oct}})
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal JSON Web Key for thumbprint: %w", err)
+	}
+	data := map[string]string{"kty": string(m.KTY)}
+	switch m.KTY {
+	case KtyEC:
+		data["crv"] = string(m.CRV)
+		data["x"] = m.X
+		data["y"] = m.Y
+	case KtyOKP:
+		data["crv"] = string(m.CRV)
+		data["x"] = m.X
+	case KtyRSA:
+		data["e"] = m.E
+		data["n"] = m.N
+	case KtyOct:
+		data["k"] = m.K
+	case KtyAKP:
+		data["alg"] = string(m.ALG)
+		data["pub"] = m.PUB
+	default:
+		return "", fmt.Errorf("%w: thumbprint for key type %q", ErrUnsupportedKey, m.KTY)
+	}
+
+	// Canonical JSON encoding with lexicographically sorted keys is required for thumbprint calculation. Update to
+	// json.MarshalWrite(out, data, json.Deterministic(true)) when using encoding/json/v2 in Go 1.27 or later.
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal JSON Web Key thumbprint members: %w", err)
+	}
+	out := h.New()
+	_, _ = out.Write(encoded)
+	return base64.RawURLEncoding.EncodeToString(out.Sum(nil)), nil
 }
 
 // DefaultGetX5U is the default implementation of the GetX5U field for JWKValidateOptions.

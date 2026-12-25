@@ -40,6 +40,7 @@ type Server struct {
 	AllowOrigins []string
 	// DynamicAllowOrigins adds origins that can change while running.
 	DynamicAllowOrigins func() []string
+	PerRouteOrigins     bool
 	DumpPackets         bool
 	DumpPacketsPrefix   string
 	ReadTimeout         time.Duration
@@ -117,8 +118,7 @@ func (s *Server) Initialize() error {
 		os.Remove(address)
 	}
 
-	h := s.Handler
-	h = &handlerOrigin{h, s.AllowOrigins, s.DynamicAllowOrigins}
+	h := s.HTTPHandler()
 	h = &handlerServerHeader{h}
 	h = &handlerFilterRequests{h}
 	h = &handlerLogger{h, s.Parent}
@@ -130,6 +130,9 @@ func (s *Server) Initialize() error {
 	s.inner = &http.Server{
 		Handler:   h,
 		TLSConfig: tlsConfig,
+		BaseContext: func(_ net.Listener) context.Context {
+			return s.ctx
+		},
 
 		// applied before reading any request
 		ReadTimeout: s.ReadTimeout,
@@ -210,6 +213,14 @@ func (s *Server) Initialize() error {
 	go s.run()
 
 	return nil
+}
+
+// HTTPHandler returns the application handler with its origin policy, independent of the listener.
+func (s *Server) HTTPHandler() http.Handler {
+	if s.PerRouteOrigins {
+		return s.Handler
+	}
+	return &handlerOrigin{h: s.Handler, allowOrigins: s.AllowOrigins, dynamicAllowOrigins: s.DynamicAllowOrigins}
 }
 
 func (s *Server) run() {

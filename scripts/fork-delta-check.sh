@@ -65,6 +65,11 @@ contains internal/core/path_manager.go "checkPublishBlocklist" "path_manager: pu
 contains mediamtx.yml "publishBlocklist" "mediamtx.yml: publishBlocklist key"
 contains internal/core/path_manager.go "checkViewTokenOwner" "path_manager: view token owner hook"
 contains internal/auth/manager.go "refreshJWKSInBackground" "auth: background JWKS refresh"
+contains internal/auth/manager.go "matchesPermission(m.JWTExclude, req)" "auth: authJWTExclude honoured (upstream deprecated it in v1.23.0; cameras publish without a token through it)"
+contains internal/auth/manager.go "(tokenInHTTPQuery && isHTTP(req))" "auth: token in the HTTP query honoured (upstream deprecated it; HLS URLs carry ?jwt=)"
+contains mediamtx.yml "authJWTInHTTPQuery: true" "mediamtx.yml: authJWTInHTTPQuery on"
+contains internal/core/conf_redact.go "c.StreamRegistryPassword = redactSecretString" "api: Redis passwords redacted in /config/global/get"
+contains internal/core/conf_redact.go 'restoreStringField(rv, "BackendRedisPassword"' "api: redacted Redis passwords restored on patch"
 
 echo "== dynamic origins =="
 exists   internal/dynamicorigins/origins.go "dynamicorigins package present"
@@ -83,6 +88,9 @@ contains mediamtx.yml "hlsStallReplay" "mediamtx.yml: hlsStallReplay key"
 contains mediamtx.yml "hlsVideoOnly: yes" "mediamtx.yml: hlsVideoOnly on (cameras with audio far from video never start in hls.js)"
 contains internal/servers/hls/server.go "func (s *Server) wantsAudio" "hls: audio on request (?audio=1) while hlsVideoOnly is on"
 contains internal/servers/hls/index.html "params.set(\"audio\", \"1\")" "hls page: asks for audio when the viewer unmutes"
+echo "== upstream features kept off =="
+contains mediamtx.yml "ui: false" "mediamtx.yml: web UI off (upstream v1.23.0 feature, opens :8050)"
+
 echo "== chaos suite present =="
 exists .ai/chaos_test.py "chaos suite present"
 

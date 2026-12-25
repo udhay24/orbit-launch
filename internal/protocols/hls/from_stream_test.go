@@ -279,7 +279,7 @@ func TestFromStreamRemovesTimestampJumps(t *testing.T) {
 	strm := &stream.Stream{
 		OrigDesc:          desc,
 		WriteQueueSize:    512,
-		RTPMaxPayloadSize: 1450,
+		UDPMaxPayloadSize: 1472,
 		Parent:            test.NilLogger,
 	}
 	require.NoError(t, strm.Initialize())
@@ -351,7 +351,7 @@ func TestFromStreamKeepsTracksThatRunApart(t *testing.T) {
 	strm := &stream.Stream{
 		OrigDesc:          desc,
 		WriteQueueSize:    4096, // 40s of video and AAC are written at once
-		RTPMaxPayloadSize: 1450,
+		UDPMaxPayloadSize: 1472,
 		Parent:            test.NilLogger,
 	}
 	require.NoError(t, strm.Initialize())

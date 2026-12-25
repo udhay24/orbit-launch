@@ -95,7 +95,10 @@ func (c *Cleaner) cleanInterval() time.Duration {
 func (c *Cleaner) doRun() {
 	now := timeNow()
 
-	pathNames := recordstore.FindAllPathsWithSegments(c.PathConfs)
+	pathNames, err := recordstore.FindAllPathsWithSegments(c.ctx, c.PathConfs)
+	if err != nil {
+		return
+	}
 
 	for _, pathName := range pathNames {
 		c.processPath(now, pathName) //nolint:errcheck
@@ -124,7 +127,7 @@ func (c *Cleaner) processPath(now time.Time, pathName string) error {
 
 func (c *Cleaner) deleteExpiredSegments(now time.Time, pathName string, pathConf *conf.Path) error {
 	end := now.Add(-time.Duration(pathConf.RecordDeleteAfter))
-	segments, err := recordstore.FindSegments(pathConf, pathName, nil, &end)
+	segments, err := recordstore.FindSegments(c.ctx, pathConf, pathName, nil, &end)
 	if err != nil {
 		return err
 	}

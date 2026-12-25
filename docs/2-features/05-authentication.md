@@ -24,7 +24,7 @@ authInternalUsers:
     ips: []
     # Permissions.
     permissions:
-      # Available actions are: publish, read, playback, api, metrics, pprof.
+      # Available actions are: publish, read, playback, api, metrics, pprof, ui.
       - action: publish
         # Paths can be set to further restrict access to a specific path.
         # An empty path means any path.
@@ -89,9 +89,9 @@ Each time a user needs to be authenticated, the specified URL will be requested 
   "password": "password",
   "token": "token",
   "ip": "ip",
-  "action": "publish|read|playback|api|metrics|pprof",
+  "action": "publish|read|playback|api|metrics|pprof|ui",
   "path": "path",
-  "protocol": "rtsp|rtmp|hls|webrtc|srt",
+  "protocol": "rtsp|rtmp|hls|webrtc|srt|moq",
   "id": "id",
   "query": "query",
   "userAgent": "userAgent"
@@ -121,17 +121,6 @@ Be aware that it's perfectly normal for the authentication server to receive req
 
 This happens because RTSP clients don't provide credentials until they are asked to. In order to receive the credentials, the authentication server must reply with status code `401`, then the client will send credentials.
 
-Some actions can be excluded from the validation process:
-
-```yml
-# Actions to exclude from HTTP-based authentication.
-# Format is the same as the one of user permissions.
-authHTTPExclude:
-  - action: api
-  - action: metrics
-  - action: pprof
-```
-
 If the authentication server uses HTTPS and has a self-signed or invalid TLS certificate, you can provide the fingerprint of the certificate to validate it anyway:
 
 ```yml
@@ -143,8 +132,8 @@ authHTTPFingerprint: 33949e05fffb5ff3e8aa16f8213a6251b4d9363804ba53233c4da9a46d6
 The fingerprint can be obtained with:
 
 ```sh
-openssl s_client -connect myauthserver:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
-openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
+openssl s_client -connect myauthserver:443 </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256 | cut -d '=' -f 2 | tr -d ':'
 ```
 
 ### External JWT provider
@@ -182,8 +171,8 @@ authJWTJWKSFingerprint: 33949e05fffb5ff3e8aa16f8213a6251b4d9363804ba53233c4da9a4
 The fingerprint can be obtained with:
 
 ```sh
-openssl s_client -connect my_identity_server:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
-openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
+openssl s_client -connect my_identity_server:443 </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256 | cut -d '=' -f 2 | tr -d ':'
 ```
 
 Optionally, the JWT `iss` (issuer) and `aud` (audience) claims can be validated by setting `authJWTIssuer` and `authJWTAudience`. When set, tokens that don't contain the expected values will be rejected:
@@ -311,7 +300,7 @@ Username and password can be passed through the `Authorization: Basic` HTTP head
 Authorization: Basic base64(myuser:mypass)
 ```
 
-When using a web browser, a dialog is first shown to users, asking for credentials, and then the header is automatically inserted into every request. If you need to automatically fill credentials from a parent web page, read [Embed in a website](../5-read/07-web-browsers.md#embed-in-a-website).
+When using a web browser, a dialog is first shown to users, asking for credentials, and then the header is automatically inserted into every request. If you need to automatically fill credentials from a parent web page, read [Embed in a website](../4-read/07-web-browsers.md#embed-in-a-website).
 
 If the `Authorization: Basic` header cannot be used (for instance, in software like OBS Studio, which only allows to provide a "Bearer Token"), credentials can be passed through the `Authorization: Bearer` header (i.e. the "Bearer Token" in OBS), where the value is the concatenation of username and password, separated by a colon:
 
@@ -363,7 +352,7 @@ In OBS Studio, this is the "Bearer Token" field.
 
 If the `Authorization: Bearer` token cannot be directly provided (for instance, with web browsers that directly access _MediaMTX_ and show a credential dialog), you can pass the token as password, using an arbitrary user.
 
-In web browsers, if you need to automatically fill credentials from a parent web page, read [Embed in a website](../5-read/07-web-browsers.md#embed-in-a-website).
+In web browsers, if you need to automatically fill credentials from a parent web page, read [Embed in a website](../4-read/07-web-browsers.md#embed-in-a-website).
 
 ## Ban after failed attempts
 

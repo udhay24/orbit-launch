@@ -1,6 +1,7 @@
 package hls
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,10 +19,49 @@ import (
 	"github.com/bluenviron/mediamtx/internal/auth"
 	"github.com/bluenviron/mediamtx/internal/conf"
 	"github.com/bluenviron/mediamtx/internal/defs"
+	"github.com/bluenviron/mediamtx/internal/externalcmd"
 	"github.com/bluenviron/mediamtx/internal/stream"
 	"github.com/bluenviron/mediamtx/internal/test"
 	"github.com/bluenviron/mediamtx/internal/unit"
 )
+
+// upstream's test doubles live in package hls_test since v1.23.0; these tests need the
+// unexported side of the server, so they keep their own.
+type dummyPathManager struct {
+	addReaderImpl func(req defs.PathAddReaderReq) (*defs.PathAddReaderRes, error)
+}
+
+func (pm *dummyPathManager) SetHLSServer(*Server) []defs.Path {
+	return nil
+}
+
+func (pm *dummyPathManager) FindPathConf(defs.PathFindPathConfReq) (*defs.PathFindPathConfRes, error) {
+	return nil, errors.New("not used")
+}
+
+func (pm *dummyPathManager) AddReader(req defs.PathAddReaderReq) (*defs.PathAddReaderRes, error) {
+	return pm.addReaderImpl(req)
+}
+
+type dummyPath struct{}
+
+func (pa *dummyPath) Name() string {
+	return "teststream"
+}
+
+func (pa *dummyPath) SafeConf() *conf.Path {
+	return &conf.Path{}
+}
+
+func (pa *dummyPath) ExternalCmdEnv() externalcmd.Environment {
+	return nil
+}
+
+func (pa *dummyPath) RemovePublisher(_ defs.PathRemovePublisherReq) {
+}
+
+func (pa *dummyPath) RemoveReader(_ defs.PathRemoveReaderReq) {
+}
 
 // a camera that sends video and audio, read through a server set up like the fleet:
 // always remux, MPEG-TS, audio left out of HLS.
@@ -32,7 +72,7 @@ func newVideoOnlyServer(t *testing.T) (*Server, func()) {
 			test.MediaMPEG4Audio,
 		}},
 		WriteQueueSize:    512,
-		RTPMaxPayloadSize: 1450,
+		UDPMaxPayloadSize: 1472,
 		Parent:            test.NilLogger,
 	}
 	require.NoError(t, strm.Initialize())
@@ -61,7 +101,7 @@ func newVideoOnlyServer(t *testing.T) (*Server, func()) {
 	}
 	require.NoError(t, s.Initialize())
 
-	s.PathReady(&dummyPath{})
+	s.PathAvailable(&dummyPath{})
 	strm.WaitForReaders()
 
 	stop := make(chan struct{})

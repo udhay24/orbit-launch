@@ -4,7 +4,6 @@ package webrtc
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -22,19 +21,31 @@ import (
 	"github.com/bluenviron/mediamtx/internal/stream"
 )
 
+func whepToHTTP(source string) (string, string, error) {
+	if rest, ok := strings.CutPrefix(source, "whep://"); ok {
+		return "http://" + rest, "whep", nil
+	}
+
+	if rest, ok := strings.CutPrefix(source, "wheps://"); ok {
+		return "https://" + rest, "wheps", nil
+	}
+
+	return "", "", fmt.Errorf("unsupported scheme")
+}
+
 type parent interface {
 	logger.Writer
 	SetReady(req defs.PathSourceStaticSetReadyReq) defs.PathSourceStaticSetReadyRes
-	SetNotReady(req defs.PathSourceStaticSetNotReadyReq)
 }
 
 // Source is a WebRTC static source.
 type Source struct {
-	DumpPackets       bool
-	ReadTimeout       conf.Duration
-	UDPReadBufferSize uint
-	SupportsIPv6      bool
-	Parent            parent
+	DumpPackets        bool
+	ReadTimeout        conf.Duration
+	UDPReadBufferSize  uint
+	UDPWriteBufferSize uint
+	SupportsIPv6       bool
+	Parent             parent
 
 	mutex  sync.RWMutex
 	client *whip.Client
@@ -80,7 +91,12 @@ func (s *Source) Info() defs.StaticSourceInfo {
 func (s *Source) Run(params defs.StaticSourceRunParams) error {
 	s.Log(logger.Debug, "connecting")
 
-	u, err := url.Parse(params.ResolvedSource)
+	httpSource, proto, err := whepToHTTP(params.ResolvedSource)
+	if err != nil {
+		return err
+	}
+
+	u, err := httpp.ParseURL(httpSource)
 	if err != nil {
 		return err
 	}
@@ -92,7 +108,7 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 
 	if s.DumpPackets {
 		tr.DialContext = (&packetdumper.DialContext{
-			Prefix: u.Scheme + "_source_conn",
+			Prefix: proto + "_source_conn",
 		}).Do
 
 		tr.DialTLSContext = (&packetdumper.DialTLSContext{
@@ -103,16 +119,16 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 		tr.TLSClientConfig = tlsConfig
 	}
 
-	u.Scheme = strings.Replace(u.Scheme, "whep", "http", 1)
-
 	client := whip.Client{
 		URL: u,
 		HTTPClient: &http.Client{
-			Timeout:   time.Duration(s.ReadTimeout),
-			Transport: &httpp.LoggerTransport{Transport: tr, Log: s},
+			Timeout:       time.Duration(s.ReadTimeout),
+			Transport:     &httpp.LoggerTransport{Transport: tr, Log: s},
+			CheckRedirect: httpp.CheckRedirect,
 		},
 		BearerToken:        params.Conf.WHEPBearerToken,
 		UDPReadBufferSize:  s.UDPReadBufferSize,
+		UDPWriteBufferSize: s.UDPWriteBufferSize,
 		SupportsIPv6:       s.SupportsIPv6,
 		STUNGatherTimeout:  time.Duration(params.Conf.WHEPSTUNGatherTimeout),
 		HandshakeTimeout:   time.Duration(params.Conf.WHEPHandshakeTimeout),
@@ -151,8 +167,6 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 		client.Close() //nolint:errcheck
 		return rres.Err
 	}
-
-	defer s.Parent.SetNotReady(defs.PathSourceStaticSetNotReadyReq{})
 
 	subStream = rres.SubStream
 

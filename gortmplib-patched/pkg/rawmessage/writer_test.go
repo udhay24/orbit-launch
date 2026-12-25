@@ -29,7 +29,7 @@ func chunkBodySize(ch chunk.Chunk) uint32 {
 	return 0
 }
 
-func chunkHasExtendedTimestamp(ch chunk.Chunk) bool {
+func chunkHasExtendedTimestamp(ch chunk.Chunk, previous bool) bool {
 	switch ch := ch.(type) {
 	case *chunk.Chunk0:
 		return ch.Timestamp >= 0xFFFFFF
@@ -38,7 +38,7 @@ func chunkHasExtendedTimestamp(ch chunk.Chunk) bool {
 	case *chunk.Chunk2:
 		return ch.TimestampDelta >= 0xFFFFFF
 	case *chunk.Chunk3:
-		return false
+		return previous
 	}
 	return false
 }
@@ -67,7 +67,7 @@ func TestWriter(t *testing.T) {
 				err := ch.Read(&buf, chunkBodySize(cach), hasExtendedTimestamp)
 				require.NoError(t, err)
 				require.Equal(t, cach, ch)
-				hasExtendedTimestamp = chunkHasExtendedTimestamp(cach)
+				hasExtendedTimestamp = chunkHasExtendedTimestamp(cach, hasExtendedTimestamp)
 			}
 
 			require.Zero(t, buf.Len())
@@ -193,4 +193,26 @@ func TestWriterConcurrent(t *testing.T) {
 
 	_, err := r.Read()
 	require.ErrorIs(t, err, io.EOF)
+}
+
+func BenchmarkWriter(b *testing.B) {
+	bc := bytecounter.NewWriter(io.Discard)
+	w := &rawmessage.Writer{
+		BW:  bc,
+		BCW: bc,
+	}
+	w.Initialize()
+	w.SetChunkSize(4096)
+
+	msg := &rawmessage.Message{
+		ChunkStreamID:   6,
+		Type:            9,
+		MessageStreamID: 1,
+		Body:            make([]byte, 20000),
+	}
+
+	for b.Loop() {
+		msg.Timestamp += 33 * time.Millisecond
+		w.Write(msg) //nolint:errcheck
+	}
 }

@@ -1,6 +1,7 @@
 package gortsplib
 
 import (
+	"context"
 	"crypto/rand"
 	"math/big"
 	"net"
@@ -8,8 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bluenviron/gortsplib/v5/internal/udpreaderr"
 	"github.com/bluenviron/gortsplib/v5/pkg/multicast"
-	"github.com/bluenviron/gortsplib/v5/pkg/readbuffer"
+	"github.com/bluenviron/gortsplib/v5/pkg/udpbufsize"
 )
 
 func randInRange(maxVal int) (int, error) {
@@ -39,7 +41,8 @@ type clientUDPListener struct {
 	readPort  int
 	writeAddr *net.UDPAddr
 
-	running        bool
+	ctx            context.Context
+	ctxCancel      context.CancelFunc
 	lastPacketTime atomic.Int64
 
 	done chan struct{}
@@ -61,7 +64,20 @@ func (u *clientUDPListener) initialize() error {
 	}
 
 	if u.c.UDPReadBufferSize != 0 {
-		err := readbuffer.SetReadBuffer(u.pc, u.c.UDPReadBufferSize)
+		err := udpbufsize.SetReadSize(u.pc, u.c.UDPReadBufferSize)
+		if err != nil {
+			u.pc.Close()
+			return err
+		}
+	}
+
+	if u.c.UDPWriteBufferSize != 0 {
+		var err error
+		if u.multicast {
+			err = u.pc.(multicast.Conn).SetWriteBuffer(u.c.UDPWriteBufferSize)
+		} else {
+			err = udpbufsize.SetWriteSize(u.pc, u.c.UDPWriteBufferSize)
+		}
 		if err != nil {
 			u.pc.Close()
 			return err
@@ -72,7 +88,7 @@ func (u *clientUDPListener) initialize() error {
 }
 
 func (u *clientUDPListener) close() {
-	if u.running {
+	if u.ctx != nil {
 		u.stop()
 	}
 	u.pc.Close()
@@ -83,17 +99,18 @@ func (u *clientUDPListener) port() int {
 }
 
 func (u *clientUDPListener) start() {
-	u.running = true
+	u.ctx, u.ctxCancel = context.WithCancel(context.Background())
 	u.pc.SetReadDeadline(time.Time{})
 	u.done = make(chan struct{})
 	go u.run()
 }
 
 func (u *clientUDPListener) stop() {
-	if u.running {
+	if u.ctx != nil {
+		u.ctxCancel()
 		u.pc.SetReadDeadline(time.Now())
 		<-u.done
-		u.running = false
+		u.ctx = nil
 	}
 }
 
@@ -111,6 +128,12 @@ func (u *clientUDPListener) run() {
 	for {
 		n, addr, err := u.pc.ReadFrom(buf)
 		if err != nil {
+			if udpreaderr.IsPacketTooBig(err) {
+				continue
+			}
+			if u.ctx.Err() == nil {
+				u.c.listenError(u.ctx, err)
+			}
 			return
 		}
 
@@ -128,7 +151,7 @@ func (u *clientUDPListener) run() {
 			continue
 		}
 
-		now := u.c.timeNow()
+		now := u.c.TimeNow()
 		u.lastPacketTime.Store(now.Unix())
 
 		if u.readFunc(buf[:n]) {

@@ -75,7 +75,7 @@ func NewHTTPClient(options HTTPClientOptions) (Storage, error) {
 //
 // The default behavior is to:
 // 1. Refresh remote HTTP resources every hour.
-// 2. Prioritize keys from remote HTTP resources over keys from the given storage.
+// 2. Prioritize keys from the given storage, which KeyWrite writes to, over keys from remote HTTP resources.
 // 3. Refresh remote HTTP resources if a key with an unknown key ID is trying to be read, with a rate limit of 5 minutes.
 // 4. Log to slog.Default() if a refresh fails.
 func NewDefaultHTTPClient(urls []string) (Storage, error) {
@@ -164,7 +164,7 @@ func (c httpClient) KeyRead(ctx context.Context, keyID string) (jwk JWK, err err
 			return jwk, nil
 		}
 	}
-	if c.refreshUnknownKID != nil {
+	if c.refreshUnknownKID != nil && c.hasRefreshable() {
 		var cancel context.CancelFunc = func() {}
 		if c.rateLimitWaitMax > 0 {
 			ctx, cancel = context.WithTimeout(ctx, c.rateLimitWaitMax)
@@ -198,6 +198,14 @@ func (c httpClient) KeyRead(ctx context.Context, keyID string) (jwk JWK, err err
 		}
 	}
 	return JWK{}, fmt.Errorf("%w %q", ErrKeyNotFound, keyID)
+}
+func (c httpClient) hasRefreshable() bool {
+	for _, store := range c.httpURLs {
+		if _, ok := store.(httpStorage); ok {
+			return true
+		}
+	}
+	return false
 }
 func (c httpClient) KeyReadAll(ctx context.Context) ([]JWK, error) {
 	jwks, err := c.given.KeyReadAll(ctx)

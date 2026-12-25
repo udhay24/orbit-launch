@@ -26,6 +26,7 @@ type TransactionResult struct {
 
 // TransactionConfig is a set of config params used by NewTransaction.
 type TransactionConfig struct {
+	Integrity    stun.MessageIntegrity
 	Key          string
 	Raw          []byte
 	To           net.Addr
@@ -44,6 +45,8 @@ type Transaction struct {
 	resultCh   chan TransactionResult
 	resultOnce sync.Once
 	mutex      sync.RWMutex
+
+	integrity stun.MessageIntegrity // Read-only
 }
 
 // NewTransaction creates a new instance of Transaction.
@@ -59,7 +62,42 @@ func NewTransaction(config *TransactionConfig) *Transaction {
 		To:       config.To,       // Read-only
 		interval: config.Interval, // Modified only by the timer thread
 		resultCh: resultCh,        // Thread-safe
+
+		integrity: config.Integrity,
 	}
+}
+
+// CheckIntegrity validates responses to authenticated requests.
+func (t *Transaction) CheckIntegrity(msg *stun.Message) bool {
+	if t.integrity == nil {
+		return true
+	}
+	if !msg.Contains(stun.AttrMessageIntegrity) && msg.Type.Class == stun.ClassErrorResponse {
+		var code stun.ErrorCodeAttribute
+		if code.GetFrom(msg) == nil && allowsUnsignedError(code.Code) {
+			return true
+		}
+	}
+	// MESSAGE-INTEGRITY carries a 20-byte HMAC-SHA1.
+	value, err := msg.Get(stun.AttrMessageIntegrity)
+
+	return err == nil && len(value) == 20 && t.integrity.Check(msg) == nil
+}
+
+// allowsUnsignedError reports whether an error response without MESSAGE-INTEGRITY
+// may be accepted for an authenticated transaction.
+//
+// 401 (Unauthorized) and 438 (Stale Nonce) are exempt per RFC 8489 section 9.2.5.
+// 437 (Allocation Mismatch) is an intentional interoperability exception for a
+// gap between RFC 8489 and RFC 8656: RFC 8656 section 5 checks the 5-tuple
+// allocation before authentication and rejects missing allocations with 437.
+// It's desirable for production TURN servers to leave these 437 responses unsigned
+// to avoid doing an unreasonable amount of work for unauthenticated requests
+// and because keys for expired allocations or credentials may no longer exist.
+func allowsUnsignedError(code stun.ErrorCode) bool {
+	return code == stun.CodeUnauthorized ||
+		code == stun.CodeAllocMismatch ||
+		code == stun.CodeStaleNonce
 }
 
 // StartRtxTimer starts the transaction timer.

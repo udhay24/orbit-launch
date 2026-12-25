@@ -34,13 +34,15 @@ bash scripts/fork-delta-check.sh
 step "Layer 2 — build & vet"
 bash scripts/gen-embeds.sh   # VERSION + hls.min.js embeds, with retry on flaky download
 go build ./...
-# Vet for the production OS: upstream's internal/api tests use Linux-only inotify calls.
-GOOS=linux go vet ./...
+# Vet for the production target: upstream's internal/api tests use Linux-only inotify calls,
+# and linux/arm64 (the default on an Apple Silicon Mac) needs the rpicamera blob.
+GOOS=linux GOARCH=amd64 go vet ./...
 
 step "Layer 3 — custom-feature tests"
 go test -race ./internal/streamregistry/ ./internal/cameraaccess/ ./internal/dynamicorigins/
 go test -race -run 'TestPathManagerPublisherLimit|TestPathManagerPublishBlocklist|TestPathManagerViewTokenOwner' ./internal/core/
-go test -run TestRedactRedisPasswords ./internal/conf/
+go test -run TestRedactRedisPasswords ./internal/core/
+go test -run TestViewTokenOwnerCheckRequirements ./internal/conf/
 go test -race -run 'TestJWKS' ./internal/auth/
 
 if [ "$RUN_FULL" -eq 1 ]; then

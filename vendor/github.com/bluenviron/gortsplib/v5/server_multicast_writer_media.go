@@ -9,21 +9,24 @@ import (
 	"github.com/pion/rtcp"
 
 	"github.com/bluenviron/gortsplib/v5/internal/asyncprocessor"
+	"github.com/bluenviron/gortsplib/v5/internal/srtpcontext"
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/liberrors"
 )
 
 type serverMulticastWriterMedia struct {
-	media             *description.Media
-	maxPacketSize     int
-	udpReadBufferSize int
-	listenPacket      func(network string, address string) (net.PacketConn, error)
-	writeQueueSize    int
-	writeTimeout      time.Duration
-	ip                net.IP
-	rtpPort           int
-	rtcpPort          int
-	srtpOutCtx        *wrappedSRTPContext
+	media              *description.Media
+	maxPacketSize      int
+	udpReadBufferSize  int
+	udpWriteBufferSize int
+	listenPacket       func(network string, address string) (net.PacketConn, error)
+	writeQueueSize     int
+	writeTimeout       time.Duration
+	ip                 net.IP
+	rtpPort            int
+	rtcpPort           int
+	srtpOutCtx         *srtpcontext.Context
+	onListenError      func(ctx context.Context, err error)
 
 	rtpl     *serverUDPListener
 	rtcpl    *serverUDPListener
@@ -36,11 +39,13 @@ type serverMulticastWriterMedia struct {
 func (smm *serverMulticastWriterMedia) initialize() error {
 	rtpl, rtcpl, err := createUDPListenerMulticastPair(
 		smm.udpReadBufferSize,
+		smm.udpWriteBufferSize,
 		smm.listenPacket,
 		smm.writeTimeout,
 		smm.rtpPort,
 		smm.rtcpPort,
 		smm.ip,
+		smm.onListenError,
 	)
 	if err != nil {
 		return err
@@ -102,7 +107,7 @@ func (smm *serverMulticastWriterMedia) writePacketRTCP(pkt rtcp.Packet) error {
 	var encr []byte
 	if smm.srtpOutCtx != nil {
 		encr = make([]byte, smm.maxPacketSize)
-		encr, err = smm.srtpOutCtx.encryptRTCP(encr, plain, nil)
+		encr, err = smm.srtpOutCtx.EncryptRTCP(encr, plain, nil)
 		if err != nil {
 			return err
 		}

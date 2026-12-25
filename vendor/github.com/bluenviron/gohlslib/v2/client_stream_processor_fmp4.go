@@ -45,14 +45,13 @@ func findTimeScaleOfLeadingTrack(tracks []*fmp4.InitTrack, leadingTrackID int) u
 }
 
 type clientStreamProcessorFMP4 struct {
-	errGroupCtx      context.Context
-	isLeading        bool
-	rendition        *playlist.MultivariantRendition
-	initFile         []byte
-	segmentQueue     *clientSegmentQueue
-	errGroup         *errgroup.Group
-	streamDownloader clientStreamProcessorStreamDownloader
-	client           clientStreamDownloaderClient
+	errGroupCtx  context.Context
+	isLeading    bool
+	rendition    *playlist.MultivariantRendition
+	initFile     []byte
+	segmentQueue *clientSegmentQueue
+	errGroup     *errgroup.Group
+	parent       clientStreamProcessorParent
 
 	init               fmp4.Init
 	leadingTrackID     int
@@ -109,7 +108,7 @@ func (p *clientStreamProcessorFMP4) run(errGroupCtx context.Context) error {
 	}
 
 	var ok bool
-	p.clientStreamTracks, ok = p.streamDownloader.setTracks(p.errGroupCtx, tracks)
+	p.clientStreamTracks, ok = p.parent.setTracks(p.errGroupCtx, tracks)
 	if !ok {
 		return fmt.Errorf("terminated")
 	}
@@ -122,7 +121,7 @@ func (p *clientStreamProcessorFMP4) run(errGroupCtx context.Context) error {
 		}
 
 		if seg.err != nil {
-			p.streamDownloader.onProcessorError(errGroupCtx, seg.err)
+			p.parent.onProcessorError(errGroupCtx, seg.err)
 			<-errGroupCtx.Done()
 			return fmt.Errorf("terminated")
 		}
@@ -240,9 +239,9 @@ func (p *clientStreamProcessorFMP4) initializeTimeConv(
 		}
 		p.timeConv.initialize()
 
-		p.client.setTimeConv(p.timeConv)
+		p.parent.setTimeConv(p.timeConv)
 	} else {
-		tmp, ok := p.client.waitTimeConv(errGroupCtx)
+		tmp, ok := p.parent.waitTimeConv(errGroupCtx)
 		if !ok {
 			return fmt.Errorf("terminated")
 		}

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -42,6 +43,7 @@ import (
 	"github.com/bluenviron/mediamtx/internal/servers/srt"
 	"github.com/bluenviron/mediamtx/internal/servers/webrtc"
 	"github.com/bluenviron/mediamtx/internal/streamregistry"
+	"github.com/bluenviron/mediamtx/internal/ui"
 	"github.com/bluenviron/mediamtx/internal/upgrade"
 )
 
@@ -78,6 +80,43 @@ func formatConfPaths(paths []string) []string {
 		list[i] = a
 	}
 	return list
+}
+
+func optionalPermissions(perms *[]conf.AuthInternalUserPermission) []conf.AuthInternalUserPermission {
+	if perms == nil {
+		return nil
+	}
+	return *perms
+}
+
+func optionalAllowOrigins(origins *[]string) []string {
+	if origins == nil {
+		return nil
+	}
+	return *origins
+}
+
+func uiAvailableProtocols(c *conf.Conf) []string {
+	var protocols []string
+	if c.MoQ {
+		protocols = append(protocols, "moq")
+	}
+	if c.WebRTC {
+		protocols = append(protocols, "webrtc")
+	}
+	if c.RTMP {
+		protocols = append(protocols, "rtmp")
+	}
+	if c.RTSP {
+		protocols = append(protocols, "rtsp")
+	}
+	if c.HLS {
+		protocols = append(protocols, "hls")
+	}
+	if c.SRT {
+		protocols = append(protocols, "srt")
+	}
+	return protocols
 }
 
 func newTempLogger() (*logger.Logger, error) {
@@ -141,18 +180,6 @@ func atLeastOneRecordDeleteAfter(pathConfs map[string]*conf.Path) bool {
 	return false
 }
 
-func getRTPMaxPayloadSize(udpMaxPayloadSize int, rtspEncryption conf.Encryption) int {
-	// UDP max payload size - 12 (RTP header)
-	v := udpMaxPayloadSize - 12
-
-	// 10 (SRTP HMAC SHA1 authentication tag)
-	if rtspEncryption == conf.EncryptionOptional || rtspEncryption == conf.EncryptionStrict {
-		v -= 10
-	}
-
-	return v
-}
-
 func supportsIPv6() bool {
 	ln, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6unspecified, Port: 0})
 	if err != nil {
@@ -191,6 +218,17 @@ func matchInternalUserIDs(
 	return ids
 }
 
+func hasLegacyAuth(c *conf.Conf) bool {
+	return c.AuthMethod == conf.AuthMethodInternal && c.HasDeprecatedCredentials
+}
+
+func legacyAuthPathConfs(hasLegacyAuth bool, paths map[string]*conf.Path) map[string]*conf.Path {
+	if hasLegacyAuth {
+		return paths
+	}
+	return nil
+}
+
 var cli struct {
 	Confpath     string `arg:"" default:""`
 	Version      bool   `help:"print version"`
@@ -225,6 +263,7 @@ type Core struct {
 	dynamicOrigins   *dynamicorigins.Origins
 	moqServer        *moq.Server
 	api              *api.API
+	ui               *ui.Server
 	confWatcher      *confwatcher.ConfWatcher
 
 	confMutex       sync.RWMutex
@@ -632,22 +671,26 @@ func (p *Core) createResources(initial bool) error {
 	}
 
 	if p.authManager == nil {
+		hasLegacyAuth := hasLegacyAuth(p.conf)
+
 		p.authManager = &auth.Manager{
-			Method:             p.conf.AuthMethod,
-			InternalUsers:      p.conf.AuthInternalUsersComputed,
-			HTTPAddress:        p.conf.AuthHTTPAddress,
-			HTTPFingerprint:    p.conf.AuthHTTPFingerprint,
-			HTTPExclude:        p.conf.AuthHTTPExclude,
-			JWTJWKS:            p.conf.AuthJWTJWKS,
-			JWTJWKSFingerprint: p.conf.AuthJWTJWKSFingerprint,
-			JWTClaimKey:        p.conf.AuthJWTClaimKey,
-			JWTExclude:         p.conf.AuthJWTExclude,
-			JWTInHTTPQuery:     p.conf.AuthJWTInHTTPQuery,
-			JWTIssuer:          p.conf.AuthJWTIssuer,
-			JWTAudience:        p.conf.AuthJWTAudience,
-			ReadTimeout:        time.Duration(p.conf.ReadTimeout),
-			Parent:             p,
+			Method:              p.conf.AuthMethod,
+			LegacyAuthPathConfs: legacyAuthPathConfs(hasLegacyAuth, p.conf.Paths),
+			InternalUsers:       p.conf.AuthInternalUsers,
+			HTTPAddress:         p.conf.AuthHTTPAddress,
+			HTTPFingerprint:     p.conf.AuthHTTPFingerprint,
+			HTTPExclude:         optionalPermissions(p.conf.AuthHTTPExclude),
+			JWTJWKS:             p.conf.AuthJWTJWKS,
+			JWTJWKSFingerprint:  p.conf.AuthJWTJWKSFingerprint,
+			JWTClaimKey:         p.conf.AuthJWTClaimKey,
+			JWTExclude:          optionalPermissions(p.conf.AuthJWTExclude),
+			JWTInHTTPQuery:      p.conf.AuthJWTInHTTPQuery,
+			JWTIssuer:           p.conf.AuthJWTIssuer,
+			JWTAudience:         p.conf.AuthJWTAudience,
+			ReadTimeout:         time.Duration(p.conf.ReadTimeout),
+			Parent:              p,
 		}
+		p.authManager.HasLegacyAuth.Store(hasLegacyAuth)
 		p.authManager.Initialize()
 	}
 
@@ -659,7 +702,7 @@ func (p *Core) createResources(initial bool) error {
 			Encryption:     p.conf.MetricsEncryption,
 			ServerKey:      p.conf.MetricsServerKey,
 			ServerCert:     p.conf.MetricsServerCert,
-			AllowOrigins:   p.conf.MetricsAllowOrigins,
+			AllowOrigins:   optionalAllowOrigins(p.conf.MetricsAllowOrigins),
 			TrustedProxies: p.conf.MetricsTrustedProxies,
 			ReadTimeout:    p.conf.ReadTimeout,
 			WriteTimeout:   p.conf.WriteTimeout,
@@ -681,7 +724,7 @@ func (p *Core) createResources(initial bool) error {
 			Encryption:     p.conf.PPROFEncryption,
 			ServerKey:      p.conf.PPROFServerKey,
 			ServerCert:     p.conf.PPROFServerCert,
-			AllowOrigins:   p.conf.PPROFAllowOrigins,
+			AllowOrigins:   optionalAllowOrigins(p.conf.PPROFAllowOrigins),
 			TrustedProxies: p.conf.PPROFTrustedProxies,
 			ReadTimeout:    p.conf.ReadTimeout,
 			WriteTimeout:   p.conf.WriteTimeout,
@@ -755,8 +798,6 @@ func (p *Core) createResources(initial bool) error {
 	}
 
 	if p.pathManager == nil {
-		rtpMaxPayloadSize := getRTPMaxPayloadSize(p.conf.UDPMaxPayloadSize, p.conf.RTSPEncryption)
-
 		var cameraAccess pathManagerCameraAccess
 		if p.cameraAccessSets != nil {
 			cameraAccess = p.cameraAccessSets
@@ -770,8 +811,9 @@ func (p *Core) createResources(initial bool) error {
 			writeTimeout:        p.conf.WriteTimeout,
 			writeQueueSize:      p.conf.WriteQueueSize,
 			udpReadBufferSize:   p.conf.UDPReadBufferSize,
+			udpWriteBufferSize:  p.conf.UDPWriteBufferSize,
 			udpMaxPayloadSize:   p.conf.UDPMaxPayloadSize,
-			rtpMaxPayloadSize:   rtpMaxPayloadSize,
+			rtspEncryption:      p.conf.RTSPEncryption,
 			supportsIPv6:        p.supportsIPv6,
 			pathConfs:           p.conf.Paths,
 			authManager:         p.authManager,
@@ -802,6 +844,8 @@ func (p *Core) createResources(initial bool) error {
 			AuthMethods:         p.conf.RTSPAuthMethods.ToAuthMethods(),
 			DumpPackets:         p.conf.DumpPackets,
 			UDPReadBufferSize:   udpReadBufferSize,
+			UDPWriteBufferSize:  p.conf.UDPWriteBufferSize,
+			UDPMaxPayloadSize:   p.conf.UDPMaxPayloadSize,
 			ReadTimeout:         p.conf.ReadTimeout,
 			WriteTimeout:        p.conf.WriteTimeout,
 			WriteQueueSize:      p.conf.WriteQueueSize,
@@ -846,6 +890,8 @@ func (p *Core) createResources(initial bool) error {
 			AuthMethods:         p.conf.RTSPAuthMethods.ToAuthMethods(),
 			DumpPackets:         p.conf.DumpPackets,
 			UDPReadBufferSize:   udpReadBufferSize,
+			UDPWriteBufferSize:  p.conf.UDPWriteBufferSize,
+			UDPMaxPayloadSize:   p.conf.UDPMaxPayloadSize,
 			ReadTimeout:         p.conf.ReadTimeout,
 			WriteTimeout:        p.conf.WriteTimeout,
 			WriteQueueSize:      p.conf.WriteQueueSize,
@@ -987,9 +1033,11 @@ func (p *Core) createResources(initial bool) error {
 			ReadTimeout:                  p.conf.ReadTimeout,
 			WriteTimeout:                 p.conf.WriteTimeout,
 			UDPReadBufferSize:            p.conf.UDPReadBufferSize,
+			UDPWriteBufferSize:           p.conf.UDPWriteBufferSize,
 			LocalUDPAddress:              p.conf.WebRTCLocalUDPAddress,
 			LocalTCPAddress:              p.conf.WebRTCLocalTCPAddress,
 			SupportsIPv6:                 p.supportsIPv6,
+			UDPMaxPayloadSize:            p.conf.UDPMaxPayloadSize,
 			IPsFromInterfaces:            p.conf.WebRTCIPsFromInterfaces,
 			IPsFromInterfacesList:        p.conf.WebRTCIPsFromInterfacesList,
 			IPsFromInterfacesExcludeList: p.conf.WebRTCIPsFromInterfacesExcludeList,
@@ -1014,11 +1062,14 @@ func (p *Core) createResources(initial bool) error {
 		p.srtServer == nil {
 		i := &srt.Server{
 			Address:             p.conf.SRTAddress,
+			MinLatency:          p.conf.SRTMinLatency,
 			RTSPAddress:         p.conf.RTSPAddress,
 			ReadTimeout:         p.conf.ReadTimeout,
 			WriteTimeout:        p.conf.WriteTimeout,
 			UDPMaxPayloadSize:   p.conf.UDPMaxPayloadSize,
+			DumpPackets:         p.conf.DumpPackets,
 			UDPReadBufferSize:   p.conf.UDPReadBufferSize,
+			UDPWriteBufferSize:  p.conf.UDPWriteBufferSize,
 			RunOnConnect:        p.conf.RunOnConnect,
 			RunOnConnectRestart: p.conf.RunOnConnectRestart,
 			RunOnDisconnect:     p.conf.RunOnDisconnect,
@@ -1060,19 +1111,21 @@ func (p *Core) createResources(initial bool) error {
 	if p.conf.MoQ &&
 		p.moqServer == nil {
 		i := &moq.Server{
-			HTTP2Address:      p.conf.MoQHTTP2Address,
-			HTTP3Address:      p.conf.MoQHTTP3Address,
-			QUICAddress:       p.conf.MoQQUICAddress,
-			ServerKey:         p.conf.MoQServerKey,
-			ServerCert:        p.conf.MoQServerCert,
-			AllowOrigins:      p.conf.MoQAllowOrigins,
-			TrustedProxies:    p.conf.MoQTrustedProxies,
-			UDPReadBufferSize: p.conf.UDPReadBufferSize,
-			ReadTimeout:       p.conf.ReadTimeout,
-			WriteTimeout:      p.conf.WriteTimeout,
-			PathManager:       p.pathManager,
-			Metrics:           p.metrics,
-			Parent:            p,
+			HTTP2Address:       p.conf.MoQHTTP2Address,
+			HTTP3Address:       p.conf.MoQHTTP3Address,
+			QUICAddress:        p.conf.MoQQUICAddress,
+			ServerKey:          p.conf.MoQServerKey,
+			ServerCert:         p.conf.MoQServerCert,
+			AllowOrigins:       p.conf.MoQAllowOrigins,
+			TrustedProxies:     p.conf.MoQTrustedProxies,
+			UDPReadBufferSize:  p.conf.UDPReadBufferSize,
+			UDPWriteBufferSize: p.conf.UDPWriteBufferSize,
+			UDPMaxPayloadSize:  p.conf.UDPMaxPayloadSize,
+			ReadTimeout:        p.conf.ReadTimeout,
+			WriteTimeout:       p.conf.WriteTimeout,
+			PathManager:        p.pathManager,
+			Metrics:            p.metrics,
+			Parent:             p,
 		}
 		err = i.Initialize()
 		if err != nil {
@@ -1091,7 +1144,7 @@ func (p *Core) createResources(initial bool) error {
 			Encryption:     p.conf.APIEncryption,
 			ServerKey:      p.conf.APIServerKey,
 			ServerCert:     p.conf.APIServerCert,
-			AllowOrigins:   p.conf.APIAllowOrigins,
+			AllowOrigins:   optionalAllowOrigins(p.conf.APIAllowOrigins),
 			TrustedProxies: p.conf.APITrustedProxies,
 			ReadTimeout:    p.conf.ReadTimeout,
 			WriteTimeout:   p.conf.WriteTimeout,
@@ -1113,6 +1166,58 @@ func (p *Core) createResources(initial bool) error {
 			return err
 		}
 		p.api = i
+	}
+
+	if p.conf.UI && p.ui == nil {
+		i := &ui.Server{
+			Address:            p.conf.UIAddress,
+			ServerCert:         p.conf.UIServerCert,
+			ServerKey:          p.conf.UIServerKey,
+			ReadTimeout:        time.Duration(p.conf.ReadTimeout),
+			WriteTimeout:       time.Duration(p.conf.WriteTimeout),
+			UDPReadBufferSize:  p.conf.UDPReadBufferSize,
+			UDPWriteBufferSize: p.conf.UDPWriteBufferSize,
+			UDPMaxPayloadSize:  p.conf.UDPMaxPayloadSize,
+			DumpPackets:        p.conf.DumpPackets,
+			LiveProtocol:       p.conf.UILiveProtocol,
+			AvailableProtocols: uiAvailableProtocols(p.conf),
+			AllStreamsRows:     p.conf.UIAllStreamsRows,
+			AllStreamsCols:     p.conf.UIAllStreamsCols,
+			Host:               p.conf.UIHost,
+			RTSPAddress:        p.conf.RTSPAddress,
+			RTSPEncryptedOnly:  p.conf.RTSPEncryption == conf.EncryptionStrict,
+			RTMPAddress:        p.conf.RTMPAddress,
+			RTMPEncryptedOnly:  p.conf.RTMPEncryption == conf.EncryptionStrict,
+			SRTAddress:         p.conf.SRTAddress,
+			Views:              p.conf.UIViews,
+			AuthManager:        p.authManager,
+			Routes: map[string]http.Handler{
+				"api":      p.api.HTTPHandler(),
+				"playback": p.playbackServer.HTTPHandler(),
+				"pprof":    p.pprof.HTTPHandler(),
+			},
+			Parent: p,
+		}
+		if i.RTSPEncryptedOnly {
+			i.RTSPAddress = p.conf.RTSPSAddress
+		}
+		if i.RTMPEncryptedOnly {
+			i.RTMPAddress = p.conf.RTMPSAddress
+		}
+		if p.hlsServer != nil {
+			i.Routes["hls"] = p.hlsServer.HTTPHandler()
+		}
+		if p.webRTCServer != nil {
+			i.Routes["webrtc"] = p.webRTCServer.HTTPHandler()
+		}
+		if p.moqServer != nil {
+			i.MoQ = p.moqServer
+		}
+		err = i.Initialize()
+		if err != nil {
+			return err
+		}
+		p.ui = i
 	}
 
 	if initial && p.confPath != "" {
@@ -1146,6 +1251,8 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		}
 	}
 
+	pathsChanged := newConf != nil && !reflect.DeepEqual(newConf.Paths, p.conf.Paths)
+
 	closeAuthManager := newConf == nil ||
 		newConf.AuthMethod != p.conf.AuthMethod ||
 		newConf.AuthHTTPAddress != p.conf.AuthHTTPAddress ||
@@ -1159,8 +1266,24 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.AuthJWTIssuer != p.conf.AuthJWTIssuer ||
 		newConf.AuthJWTAudience != p.conf.AuthJWTAudience ||
 		newConf.ReadTimeout != p.conf.ReadTimeout
-	if !closeAuthManager && !reflect.DeepEqual(newConf.AuthInternalUsersComputed, p.conf.AuthInternalUsersComputed) {
-		p.authManager.ReloadInternalUsers(newConf.AuthInternalUsersComputed)
+	if !closeAuthManager {
+		if !reflect.DeepEqual(newConf.AuthInternalUsers, p.conf.AuthInternalUsers) {
+			p.authManager.ReloadInternalUsers(newConf.AuthInternalUsers)
+		}
+
+		curHasLegacyAuth := hasLegacyAuth(newConf)
+		prevHasLegacyAuth := hasLegacyAuth(p.conf)
+
+		curLegacyAuthPathConfs := legacyAuthPathConfs(curHasLegacyAuth, newConf.Paths)
+		prevLegacyAuthPathConfs := legacyAuthPathConfs(prevHasLegacyAuth, p.conf.Paths)
+
+		if !reflect.DeepEqual(curLegacyAuthPathConfs, prevLegacyAuthPathConfs) {
+			p.authManager.ReloadLegacyAuthPathConfs(curLegacyAuthPathConfs)
+		}
+
+		if curHasLegacyAuth != prevHasLegacyAuth {
+			p.authManager.ReloadHasLegacyAuth(curHasLegacyAuth)
+		}
 	}
 
 	closeMetrics := newConf == nil ||
@@ -1169,7 +1292,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.MetricsEncryption != p.conf.MetricsEncryption ||
 		newConf.MetricsServerKey != p.conf.MetricsServerKey ||
 		newConf.MetricsServerCert != p.conf.MetricsServerCert ||
-		!slices.Equal(newConf.MetricsAllowOrigins, p.conf.MetricsAllowOrigins) ||
+		!slices.Equal(optionalAllowOrigins(newConf.MetricsAllowOrigins), optionalAllowOrigins(p.conf.MetricsAllowOrigins)) ||
 		!reflect.DeepEqual(newConf.MetricsTrustedProxies, p.conf.MetricsTrustedProxies) ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
@@ -1182,7 +1305,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.PPROFEncryption != p.conf.PPROFEncryption ||
 		newConf.PPROFServerKey != p.conf.PPROFServerKey ||
 		newConf.PPROFServerCert != p.conf.PPROFServerCert ||
-		!slices.Equal(newConf.PPROFAllowOrigins, p.conf.PPROFAllowOrigins) ||
+		!slices.Equal(optionalAllowOrigins(newConf.PPROFAllowOrigins), optionalAllowOrigins(p.conf.PPROFAllowOrigins)) ||
 		!reflect.DeepEqual(newConf.PPROFTrustedProxies, p.conf.PPROFTrustedProxies) ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
@@ -1191,7 +1314,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 
 	closeRecorderCleaner := newConf == nil ||
 		atLeastOneRecordDeleteAfter(newConf.Paths) != atLeastOneRecordDeleteAfter(p.conf.Paths)
-	if !closeRecorderCleaner && p.recordCleaner != nil && !reflect.DeepEqual(newConf.Paths, p.conf.Paths) {
+	if !closeRecorderCleaner && p.recordCleaner != nil && pathsChanged {
 		p.recordCleaner.ReloadPathConfs(newConf.Paths)
 	}
 
@@ -1207,7 +1330,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
 		newConf.DumpPackets != p.conf.DumpPackets ||
 		closeAuthManager
-	if !closePlaybackServer && p.playbackServer != nil && !reflect.DeepEqual(newConf.Paths, p.conf.Paths) {
+	if !closePlaybackServer && p.playbackServer != nil && pathsChanged {
 		p.playbackServer.ReloadPathConfs(newConf.Paths)
 	}
 
@@ -1238,16 +1361,17 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
 		newConf.WriteQueueSize != p.conf.WriteQueueSize ||
 		newConf.UDPReadBufferSize != p.conf.UDPReadBufferSize ||
+		newConf.UDPWriteBufferSize != p.conf.UDPWriteBufferSize ||
 		newConf.UDPMaxPayloadSize != p.conf.UDPMaxPayloadSize ||
 		newConf.RTSPEncryption != p.conf.RTSPEncryption ||
 		closeMetrics ||
 		closeAuthManager ||
 		closeCameraAccess
-	if !closePathManager && !reflect.DeepEqual(newConf.Paths, p.conf.Paths) {
+	if !closePathManager && pathsChanged {
 		p.pathManager.ReloadPathConfs(newConf.Paths)
 	}
 
-	closeRTSPServer := newConf == nil ||
+	closeRTSPServer := newConf == nil || //nolint:dupl
 		newConf.RTSP != p.conf.RTSP ||
 		newConf.RTSPEncryption != p.conf.RTSPEncryption ||
 		newConf.RTSPAddress != p.conf.RTSPAddress ||
@@ -1255,6 +1379,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.RTSPUDPReadBufferSize != p.conf.RTSPUDPReadBufferSize ||
 		newConf.DumpPackets != p.conf.DumpPackets ||
 		newConf.UDPReadBufferSize != p.conf.UDPReadBufferSize ||
+		newConf.UDPWriteBufferSize != p.conf.UDPWriteBufferSize ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
 		newConf.WriteQueueSize != p.conf.WriteQueueSize ||
@@ -1271,7 +1396,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		closeMetrics ||
 		closePathManager
 
-	closeRTSPSServer := newConf == nil ||
+	closeRTSPSServer := newConf == nil || //nolint:dupl
 		newConf.RTSP != p.conf.RTSP ||
 		newConf.RTSPEncryption != p.conf.RTSPEncryption ||
 		newConf.RTSPSAddress != p.conf.RTSPSAddress ||
@@ -1279,12 +1404,18 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.RTSPUDPReadBufferSize != p.conf.RTSPUDPReadBufferSize ||
 		newConf.DumpPackets != p.conf.DumpPackets ||
 		newConf.UDPReadBufferSize != p.conf.UDPReadBufferSize ||
+		newConf.UDPWriteBufferSize != p.conf.UDPWriteBufferSize ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
 		newConf.WriteQueueSize != p.conf.WriteQueueSize ||
 		newConf.RTSPServerCert != p.conf.RTSPServerCert ||
 		newConf.RTSPServerKey != p.conf.RTSPServerKey ||
 		newConf.RTSPAddress != p.conf.RTSPAddress ||
+		newConf.SRTPAddress != p.conf.SRTPAddress ||
+		newConf.SRTCPAddress != p.conf.SRTCPAddress ||
+		newConf.MulticastIPRange != p.conf.MulticastIPRange ||
+		newConf.MulticastSRTPPort != p.conf.MulticastSRTPPort ||
+		newConf.MulticastSRTCPPort != p.conf.MulticastSRTCPPort ||
 		!reflect.DeepEqual(newConf.RTSPTransports, p.conf.RTSPTransports) ||
 		!reflect.DeepEqual(newConf.RTSPTrustedProxies, p.conf.RTSPTrustedProxies) ||
 		newConf.RunOnConnect != p.conf.RunOnConnect ||
@@ -1325,7 +1456,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		closeMetrics ||
 		closePathManager
 
-	closeHLSServer := newConf == nil ||
+	closeHLSServer := newConf == nil || //nolint:dupl
 		newConf.HLS != p.conf.HLS ||
 		newConf.HLSAddress != p.conf.HLSAddress ||
 		newConf.HLSEncryption != p.conf.HLSEncryption ||
@@ -1354,7 +1485,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		closePathManager ||
 		closeMetrics
 
-	closeWebRTCServer := newConf == nil ||
+	closeWebRTCServer := newConf == nil || //nolint:dupl
 		newConf.WebRTC != p.conf.WebRTC ||
 		newConf.WebRTCAddress != p.conf.WebRTCAddress ||
 		newConf.WebRTCEncryption != p.conf.WebRTCEncryption ||
@@ -1366,6 +1497,8 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
 		newConf.UDPReadBufferSize != p.conf.UDPReadBufferSize ||
+		newConf.UDPWriteBufferSize != p.conf.UDPWriteBufferSize ||
+		newConf.UDPMaxPayloadSize != p.conf.UDPMaxPayloadSize ||
 		newConf.WebRTCLocalUDPAddress != p.conf.WebRTCLocalUDPAddress ||
 		newConf.WebRTCLocalTCPAddress != p.conf.WebRTCLocalTCPAddress ||
 		newConf.WebRTCIPsFromInterfaces != p.conf.WebRTCIPsFromInterfaces ||
@@ -1381,8 +1514,12 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		closePathManager
 
 	closeSRTServer := newConf == nil ||
+		newConf.DumpPackets != p.conf.DumpPackets ||
+		newConf.UDPReadBufferSize != p.conf.UDPReadBufferSize ||
+		newConf.UDPWriteBufferSize != p.conf.UDPWriteBufferSize ||
 		newConf.SRT != p.conf.SRT ||
 		newConf.SRTAddress != p.conf.SRTAddress ||
+		newConf.SRTMinLatency != p.conf.SRTMinLatency ||
 		newConf.RTSPAddress != p.conf.RTSPAddress ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
@@ -1400,9 +1537,11 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.MoQQUICAddress != p.conf.MoQQUICAddress ||
 		newConf.MoQServerKey != p.conf.MoQServerKey ||
 		newConf.MoQServerCert != p.conf.MoQServerCert ||
+		newConf.UDPMaxPayloadSize != p.conf.UDPMaxPayloadSize ||
 		!slices.Equal(newConf.MoQAllowOrigins, p.conf.MoQAllowOrigins) ||
 		!reflect.DeepEqual(newConf.MoQTrustedProxies, p.conf.MoQTrustedProxies) ||
 		newConf.UDPReadBufferSize != p.conf.UDPReadBufferSize ||
+		newConf.UDPWriteBufferSize != p.conf.UDPWriteBufferSize ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
 		closeMetrics ||
@@ -1423,7 +1562,7 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		newConf.APIEncryption != p.conf.APIEncryption ||
 		newConf.APIServerKey != p.conf.APIServerKey ||
 		newConf.APIServerCert != p.conf.APIServerCert ||
-		!slices.Equal(newConf.APIAllowOrigins, p.conf.APIAllowOrigins) ||
+		!slices.Equal(optionalAllowOrigins(newConf.APIAllowOrigins), optionalAllowOrigins(p.conf.APIAllowOrigins)) ||
 		!reflect.DeepEqual(newConf.APITrustedProxies, p.conf.APITrustedProxies) ||
 		newConf.ReadTimeout != p.conf.ReadTimeout ||
 		newConf.WriteTimeout != p.conf.WriteTimeout ||
@@ -1440,16 +1579,42 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		closeStreamRegistry ||
 		closeMoQServer
 
+	closeUI := newConf == nil ||
+		newConf.UI != p.conf.UI ||
+		newConf.UIAddress != p.conf.UIAddress ||
+		newConf.UIServerCert != p.conf.UIServerCert ||
+		newConf.UIServerKey != p.conf.UIServerKey ||
+		newConf.UILiveProtocol != p.conf.UILiveProtocol ||
+		newConf.UIAllStreamsRows != p.conf.UIAllStreamsRows ||
+		newConf.UIAllStreamsCols != p.conf.UIAllStreamsCols ||
+		newConf.UIHost != p.conf.UIHost ||
+		!reflect.DeepEqual(newConf.UIViews, p.conf.UIViews) ||
+		newConf.RTSPAddress != p.conf.RTSPAddress ||
+		newConf.RTMPAddress != p.conf.RTMPAddress ||
+		newConf.SRTAddress != p.conf.SRTAddress ||
+		newConf.ReadTimeout != p.conf.ReadTimeout ||
+		newConf.WriteTimeout != p.conf.WriteTimeout ||
+		newConf.DumpPackets != p.conf.DumpPackets ||
+		closeAPI ||
+		closePPROF ||
+		closePlaybackServer ||
+		((p.conf.HLS || newConf.HLS) && closeHLSServer) ||
+		((p.conf.WebRTC || newConf.WebRTC) && closeWebRTCServer) ||
+		((p.conf.MoQ || newConf.MoQ) && closeMoQServer)
+
 	if newConf == nil && p.confWatcher != nil {
 		p.confWatcher.Close()
 		p.confWatcher = nil
 	}
 
-	if p.api != nil {
-		if closeAPI {
-			p.api.Close()
-			p.api = nil
-		}
+	if closeUI && p.ui != nil {
+		p.ui.Close()
+		p.ui = nil
+	}
+
+	if closeAPI && p.api != nil {
+		p.api.Close()
+		p.api = nil
 	}
 
 	if closeStreamRegistry && p.streamRegistry != nil {

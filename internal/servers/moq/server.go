@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"sync"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/bluenviron/mediamtx/internal/conf"
 	"github.com/bluenviron/mediamtx/internal/defs"
 	"github.com/bluenviron/mediamtx/internal/logger"
+	"github.com/bluenviron/mediamtx/internal/protocols/httpp"
+	"github.com/bluenviron/mediamtx/internal/protocols/httpp3"
 	"github.com/bluenviron/mediamtx/internal/protocols/moq/version"
 )
 
@@ -85,19 +88,21 @@ type serverMetrics interface {
 
 // Server is a Media over QUIC server.
 type Server struct {
-	HTTP2Address      string
-	HTTP3Address      string
-	QUICAddress       string
-	ServerKey         string
-	ServerCert        string
-	AllowOrigins      []string
-	UDPReadBufferSize uint
-	TrustedProxies    conf.IPNetworks
-	ReadTimeout       conf.Duration
-	WriteTimeout      conf.Duration
-	PathManager       serverPathManager
-	Metrics           serverMetrics
-	Parent            serverParent
+	HTTP2Address       string
+	HTTP3Address       string
+	QUICAddress        string
+	ServerKey          string
+	ServerCert         string
+	AllowOrigins       []string
+	UDPReadBufferSize  uint
+	UDPWriteBufferSize uint
+	UDPMaxPayloadSize  int
+	TrustedProxies     conf.IPNetworks
+	ReadTimeout        conf.Duration
+	WriteTimeout       conf.Duration
+	PathManager        serverPathManager
+	Metrics            serverMetrics
+	Parent             serverParent
 
 	ctx            context.Context
 	ctxCancel      context.CancelFunc
@@ -143,35 +148,40 @@ func (s *Server) Initialize() error {
 	}
 
 	s.httpServer = &httpServer{
-		http2Address:      s.HTTP2Address,
-		http3Address:      s.HTTP3Address,
-		getCertificate:    s.loader.GetCertificate,
-		allowOrigins:      s.AllowOrigins,
-		trustedProxies:    s.TrustedProxies,
-		udpReadBufferSize: s.UDPReadBufferSize,
-		readTimeout:       s.ReadTimeout,
-		writeTimeout:      s.WriteTimeout,
-		pathManager:       s.PathManager,
-		parent:            s,
+		http2Address:       s.HTTP2Address,
+		http3Address:       s.HTTP3Address,
+		getCertificate:     s.loader.GetCertificate,
+		allowOrigins:       s.AllowOrigins,
+		trustedProxies:     s.TrustedProxies,
+		udpReadBufferSize:  s.UDPReadBufferSize,
+		udpWriteBufferSize: s.UDPWriteBufferSize,
+		udpMaxPayloadSize:  s.UDPMaxPayloadSize,
+		readTimeout:        s.ReadTimeout,
+		writeTimeout:       s.WriteTimeout,
+		pathManager:        s.PathManager,
+		parent:             s,
 	}
 	err = s.httpServer.initialize()
 	if err != nil {
-		s.loader.Close()
 		ctxCancel()
+		s.httpServer.close()
+		s.loader.Close()
 		return err
 	}
 
 	s.nativeListener = &nativeListener{
-		address:           s.QUICAddress,
-		getCertificate:    s.loader.GetCertificate,
-		udpReadBufferSize: s.UDPReadBufferSize,
-		parent:            s,
+		address:            s.QUICAddress,
+		getCertificate:     s.loader.GetCertificate,
+		udpReadBufferSize:  s.UDPReadBufferSize,
+		udpWriteBufferSize: s.UDPWriteBufferSize,
+		udpMaxPayloadSize:  s.UDPMaxPayloadSize,
+		parent:             s,
 	}
 	err = s.nativeListener.initialize()
 	if err != nil {
+		ctxCancel()
 		s.httpServer.close()
 		s.loader.Close()
-		ctxCancel()
 		return err
 	}
 
@@ -188,6 +198,20 @@ func (s *Server) Initialize() error {
 	}
 
 	return nil
+}
+
+// HTTPHandlerForWebTransport returns the MoQ pages and HTTP endpoints, using listener's
+// certificate for fingerprint requests. Call this on an initialized MoQ server and
+// initialize listener before serving requests.
+func (s *Server) HTTPHandlerForWebTransport(listener *httpp3.Server) http.Handler {
+	return httpp.WithOrigins(s.httpServer.http2Handler(listener), s.AllowOrigins)
+}
+
+// HTTP3Handler returns the MoQ WebTransport CONNECT handler. Call this on an initialized
+// MoQ server and install the handler before initializing listener with WebTransport
+// enabled. Pass the original HTTP/3 response writer through unchanged.
+func (s *Server) HTTP3Handler(listener *httpp3.Server) http.Handler {
+	return s.httpServer.http3Handler(listener)
 }
 
 // Log implements logger.Writer.
@@ -224,15 +248,17 @@ outer:
 
 		case req := <-s.chNewSession:
 			sx := &session{
-				version:     req.version,
-				quicConn:    req.quicConn,
-				wtSession:   req.wtSession,
-				wg:          &wg,
-				pathName:    req.pathName,
-				query:       req.query,
-				userAgent:   req.userAgent,
-				pathManager: s.PathManager,
-				parent:      s,
+				version:      req.version,
+				quicConn:     req.quicConn,
+				wtSession:    req.wtSession,
+				wg:           &wg,
+				pathName:     req.pathName,
+				query:        req.query,
+				userAgent:    req.userAgent,
+				readTimeout:  s.ReadTimeout,
+				writeTimeout: s.WriteTimeout,
+				pathManager:  s.PathManager,
+				parent:       s,
 			}
 			sx.initialize()
 			s.sessions[sx] = struct{}{}

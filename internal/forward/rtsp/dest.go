@@ -4,6 +4,7 @@ package rtsp
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
@@ -22,12 +23,13 @@ import (
 
 // Dest is a RTSP forward destination.
 type Dest struct {
-	Stream          *stream.Stream
-	Dest            string
-	DestFingerprint string
-	ReadTimeout     conf.Duration
-	WriteTimeout    conf.Duration
-	Parent          logger.Writer
+	Stream            *stream.Stream
+	Dest              string
+	DestFingerprint   string
+	ReadTimeout       conf.Duration
+	WriteTimeout      conf.Duration
+	UDPMaxPayloadSize int
+	Parent            logger.Writer
 
 	mutex  sync.RWMutex
 	client *gortsplib.Client
@@ -83,17 +85,24 @@ func (d *Dest) Info() defs.ForwardDestInfo {
 func (d *Dest) Run(ctx context.Context) error {
 	desc := d.Stream.OutDescCopy()
 
-	u, err := base.ParseURL(d.Dest)
+	u0, err := url.Parse(d.Dest)
+	if err != nil {
+		return err
+	}
+
+	u, tunnel, err := rtsp.TunnelURL(u0)
 	if err != nil {
 		return err
 	}
 
 	client := &gortsplib.Client{
-		Scheme:       u.Scheme,
-		Host:         u.Host,
-		ReadTimeout:  time.Duration(d.ReadTimeout),
-		WriteTimeout: time.Duration(d.WriteTimeout),
-		TLSConfig:    ptls.MakeConfig(d.DestFingerprint),
+		Scheme:        u.Scheme,
+		Host:          u.Host,
+		Tunnel:        tunnel,
+		ReadTimeout:   time.Duration(d.ReadTimeout),
+		WriteTimeout:  time.Duration(d.WriteTimeout),
+		MaxPacketSize: d.UDPMaxPayloadSize,
+		TLSConfig:     ptls.MakeConfig(d.DestFingerprint),
 		OnRequest: func(req *base.Request) {
 			d.Log(logger.Debug, "[c->s] %v", rtsp.RequestForLog(req))
 		},
@@ -114,7 +123,7 @@ func (d *Dest) Run(ctx context.Context) error {
 
 	errChan := make(chan error)
 	go func() {
-		errChan <- d.runInner(client, desc, terminate)
+		errChan <- d.runInner(client, u, desc, terminate)
 	}()
 
 	select {
@@ -130,13 +139,13 @@ func (d *Dest) Run(ctx context.Context) error {
 	}
 }
 
-func (d *Dest) runInner(client *gortsplib.Client, desc *description.Session, terminate <-chan struct{}) error {
-	u, err := base.ParseURL(d.Dest)
-	if err != nil {
-		return err
-	}
-
-	_, err = client.Announce(u, desc)
+func (d *Dest) runInner(
+	client *gortsplib.Client,
+	u *base.URL,
+	desc *description.Session,
+	terminate <-chan struct{},
+) error {
+	_, err := client.Announce(u, desc)
 	if err != nil {
 		return err
 	}

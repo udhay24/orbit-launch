@@ -10,6 +10,7 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1audio"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/vp9"
 
 	"github.com/bluenviron/gortmplib/pkg/amf0"
 	"github.com/bluenviron/gortmplib/pkg/codecs"
@@ -61,16 +62,25 @@ func generateHvcC(vps, sps, pps []byte) (*mp4.HvcC, error) {
 		return nil, err
 	}
 
+	// general_constraint_indicator_flags are the 48 bits that follow
+	// general_profile_compatibility_flag in profile_tier_level().
+	// In the SPS RBSP, they are bytes 8-13 (2 bytes of NALU header, 1 byte of
+	// sps_video_parameter_set_id / sps_max_sub_layers_minus1 / sps_temporal_id_nesting_flag,
+	// 1 byte of general_profile_space / general_tier_flag / general_profile_idc,
+	// 4 bytes of general_profile_compatibility_flag).
+	// Length has already been checked by SPS.Unmarshal().
+	var constraintIndicator [6]uint8
+	copy(constraintIndicator[:], h264.EmulationPreventionRemove(sps)[8:14])
+
 	return &mp4.HvcC{
 		ConfigurationVersion:        1,
+		GeneralProfileSpace:         psps.ProfileTierLevel.GeneralProfileSpace,
+		GeneralTierFlag:             psps.ProfileTierLevel.GeneralTierFlag != 0,
 		GeneralProfileIdc:           psps.ProfileTierLevel.GeneralProfileIdc,
 		GeneralProfileCompatibility: psps.ProfileTierLevel.GeneralProfileCompatibilityFlag,
-		GeneralConstraintIndicator: [6]uint8{
-			sps[7], sps[8], sps[9],
-			sps[10], sps[11], sps[12],
-		},
-		GeneralLevelIdc: psps.ProfileTierLevel.GeneralLevelIdc,
-		Reserved1:       0b1111,
+		GeneralConstraintIndicator:  constraintIndicator,
+		GeneralLevelIdc:             psps.ProfileTierLevel.GeneralLevelIdc,
+		Reserved1:                   0b1111,
 		// MinSpatialSegmentationIdc
 		Reserved2: 0b111111,
 		// ParallelismType
@@ -337,6 +347,7 @@ func (w *Writer) writeTracks() error {
 			var msg message.Message = &message.VideoExSequenceStart{
 				ChunkStreamID:   message.VideoChunkStreamID,
 				MessageStreamID: 0x1000000,
+				FrameType:       message.VideoFrameTypeKeyFrame,
 				FourCC:          message.FourCCAV1,
 				AV1Config: &mp4.Av1C{
 					Marker:             0x1,
@@ -367,6 +378,7 @@ func (w *Writer) writeTracks() error {
 			var msg message.Message = &message.VideoExSequenceStart{
 				ChunkStreamID:   message.VideoChunkStreamID,
 				MessageStreamID: 0x1000000,
+				FrameType:       message.VideoFrameTypeKeyFrame,
 				FourCC:          message.FourCCVP9,
 				VP9Config: &mp4.VpcC{
 					FullBox:                 mp4.FullBox{Version: 0x1},
@@ -410,6 +422,7 @@ func (w *Writer) writeTracks() error {
 			var msg message.Message = &message.VideoExSequenceStart{
 				ChunkStreamID:   message.VideoChunkStreamID,
 				MessageStreamID: 0x1000000,
+				FrameType:       message.VideoFrameTypeKeyFrame,
 				FourCC:          message.FourCCHEVC,
 				HEVCConfig:      hvcc,
 			}
@@ -459,6 +472,7 @@ func (w *Writer) writeTracks() error {
 					Wrapped: &message.VideoExSequenceStart{
 						ChunkStreamID:   message.VideoChunkStreamID,
 						MessageStreamID: 0x1000000,
+						FrameType:       message.VideoFrameTypeKeyFrame,
 						FourCC:          message.FourCCAVC,
 						AVCConfig:       avcc,
 					},
@@ -608,9 +622,15 @@ func (w *Writer) WriteAV1(track *Track, pts time.Duration, tu [][]byte) error {
 		return err
 	}
 
+	frameType := message.VideoFrameTypeInterFrame
+	if av1.IsRandomAccess2(tu) {
+		frameType = message.VideoFrameTypeKeyFrame
+	}
+
 	var msg message.Message = &message.VideoExFramesX{
 		ChunkStreamID:   message.VideoChunkStreamID,
 		MessageStreamID: 0x1000000,
+		FrameType:       frameType,
 		FourCC:          message.FourCCAV1,
 		DTS:             pts,
 		Payload:         enc,
@@ -631,9 +651,15 @@ func (w *Writer) WriteAV1(track *Track, pts time.Duration, tu [][]byte) error {
 
 // WriteVP9 writes a VP9 frame.
 func (w *Writer) WriteVP9(track *Track, pts time.Duration, frame []byte) error {
+	frameType := message.VideoFrameTypeInterFrame
+	if vp9.IsRandomAccess(frame) {
+		frameType = message.VideoFrameTypeKeyFrame
+	}
+
 	var msg message.Message = &message.VideoExFramesX{
 		ChunkStreamID:   message.VideoChunkStreamID,
 		MessageStreamID: 0x1000000,
+		FrameType:       frameType,
 		FourCC:          message.FourCCVP9,
 		DTS:             pts,
 		Payload:         frame,
@@ -659,12 +685,18 @@ func (w *Writer) WriteH265(track *Track, pts time.Duration, dts time.Duration, a
 		return err
 	}
 
+	frameType := message.VideoFrameTypeInterFrame
+	if h265.IsRandomAccess(au) {
+		frameType = message.VideoFrameTypeKeyFrame
+	}
+
 	var msg message.Message
 
 	if pts == dts {
 		msg = &message.VideoExFramesX{
 			ChunkStreamID:   message.VideoChunkStreamID,
 			MessageStreamID: 0x1000000,
+			FrameType:       frameType,
 			FourCC:          message.FourCCHEVC,
 			DTS:             dts,
 			Payload:         avcc,
@@ -673,6 +705,7 @@ func (w *Writer) WriteH265(track *Track, pts time.Duration, dts time.Duration, a
 		msg = &message.VideoExCodedFrames{
 			ChunkStreamID:   message.VideoChunkStreamID,
 			MessageStreamID: 0x1000000,
+			FrameType:       frameType,
 			FourCC:          message.FourCCHEVC,
 			DTS:             dts,
 			PTSDelta:        pts - dts,
@@ -700,14 +733,14 @@ func (w *Writer) WriteH264(track *Track, pts time.Duration, dts time.Duration, a
 		return err
 	}
 
+	frameType := message.VideoFrameTypeInterFrame
+	if h264.IsRandomAccess(au) {
+		frameType = message.VideoFrameTypeKeyFrame
+	}
+
 	id := w.videoTrackToID[track]
 
 	if id == 0 {
-		frameType := message.VideoFrameTypeInterFrame
-		if h264.IsRandomAccess(au) {
-			frameType = message.VideoFrameTypeKeyFrame
-		}
-
 		return w.Conn.Write(&message.Video{
 			ChunkStreamID:   message.VideoChunkStreamID,
 			MessageStreamID: 0x1000000,
@@ -726,6 +759,7 @@ func (w *Writer) WriteH264(track *Track, pts time.Duration, dts time.Duration, a
 		msg = &message.VideoExFramesX{
 			ChunkStreamID:   message.VideoChunkStreamID,
 			MessageStreamID: 0x1000000,
+			FrameType:       frameType,
 			FourCC:          message.FourCCAVC,
 			DTS:             dts,
 			Payload:         avcc,
@@ -734,6 +768,7 @@ func (w *Writer) WriteH264(track *Track, pts time.Duration, dts time.Duration, a
 		msg = &message.VideoExCodedFrames{
 			ChunkStreamID:   message.VideoChunkStreamID,
 			MessageStreamID: 0x1000000,
+			FrameType:       frameType,
 			FourCC:          message.FourCCAVC,
 			DTS:             dts,
 			PTSDelta:        pts - dts,

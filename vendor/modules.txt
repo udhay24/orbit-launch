@@ -1,8 +1,8 @@
 # aead.dev/minisign v0.2.0
 ## explicit; go 1.16
 aead.dev/minisign
-# code.cloudfoundry.org/bytefmt v0.96.0
-## explicit; go 1.26.0
+# code.cloudfoundry.org/bytefmt v0.102.0
+## explicit; go 1.26.7
 code.cloudfoundry.org/bytefmt
 # dario.cat/mergo v1.0.0
 ## explicit; go 1.13
@@ -10,10 +10,10 @@ dario.cat/mergo
 # github.com/Masterminds/semver/v3 v3.5.0
 ## explicit; go 1.21
 github.com/Masterminds/semver/v3
-# github.com/MicahParks/jwkset v0.11.3
-## explicit; go 1.21
+# github.com/MicahParks/jwkset v0.13.0
+## explicit; go 1.27.0
 github.com/MicahParks/jwkset
-# github.com/MicahParks/keyfunc/v3 v3.8.2
+# github.com/MicahParks/keyfunc/v3 v3.9.2
 ## explicit; go 1.25.0
 github.com/MicahParks/keyfunc/v3
 # github.com/Microsoft/go-winio v0.6.2
@@ -47,12 +47,12 @@ github.com/ProtonMail/go-crypto/openpgp/packet
 github.com/ProtonMail/go-crypto/openpgp/s2k
 github.com/ProtonMail/go-crypto/openpgp/x25519
 github.com/ProtonMail/go-crypto/openpgp/x448
-# github.com/abema/go-mp4 v1.7.4
+# github.com/abema/go-mp4 v1.8.0
 ## explicit; go 1.14
 github.com/abema/go-mp4
 github.com/abema/go-mp4/internal/bitio
 github.com/abema/go-mp4/internal/util
-# github.com/alecthomas/kong v1.16.1
+# github.com/alecthomas/kong v1.17.0
 ## explicit; go 1.20
 github.com/alecthomas/kong
 # github.com/alicebob/miniredis/v2 v2.38.0
@@ -69,13 +69,10 @@ github.com/alicebob/miniredis/v2/size
 # github.com/asticode/go-astikit v0.30.0
 ## explicit; go 1.13
 github.com/asticode/go-astikit
-# github.com/asticode/go-astits v1.16.0
+# github.com/asticode/go-astits v1.17.0
 ## explicit; go 1.20
 github.com/asticode/go-astits
-# github.com/benburkert/openpgp v0.0.0-20160410205803-c2471f86866c
-## explicit
-github.com/benburkert/openpgp/aes/keywrap
-# github.com/bluenviron/gohlslib/v2 v2.4.7
+# github.com/bluenviron/gohlslib/v2 v2.4.10
 ## explicit; go 1.26.0
 github.com/bluenviron/gohlslib/v2
 github.com/bluenviron/gohlslib/v2/pkg/codecparams
@@ -83,7 +80,7 @@ github.com/bluenviron/gohlslib/v2/pkg/codecs
 github.com/bluenviron/gohlslib/v2/pkg/playlist
 github.com/bluenviron/gohlslib/v2/pkg/playlist/primitives
 github.com/bluenviron/gohlslib/v2/pkg/storage
-# github.com/bluenviron/gortmplib v1.0.5 => ./gortmplib-patched
+# github.com/bluenviron/gortmplib v1.0.7 => ./gortmplib-patched
 ## explicit; go 1.26.0
 github.com/bluenviron/gortmplib
 github.com/bluenviron/gortmplib/pkg/amf0
@@ -94,12 +91,16 @@ github.com/bluenviron/gortmplib/pkg/handshake
 github.com/bluenviron/gortmplib/pkg/liberrors
 github.com/bluenviron/gortmplib/pkg/message
 github.com/bluenviron/gortmplib/pkg/rawmessage
-# github.com/bluenviron/gortsplib/v5 v5.6.7
+github.com/bluenviron/gortmplib/pkg/rc4rw
+# github.com/bluenviron/gortsplib/v5 v5.8.0
 ## explicit; go 1.26.0
 github.com/bluenviron/gortsplib/v5
 github.com/bluenviron/gortsplib/v5/internal/asyncprocessor
 github.com/bluenviron/gortsplib/v5/internal/base64streamreader
 github.com/bluenviron/gortsplib/v5/internal/bytecounter
+github.com/bluenviron/gortsplib/v5/internal/srtpcontext
+github.com/bluenviron/gortsplib/v5/internal/udpreaderr
+github.com/bluenviron/gortsplib/v5/internal/wsreadwriter
 github.com/bluenviron/gortsplib/v5/pkg/auth
 github.com/bluenviron/gortsplib/v5/pkg/base
 github.com/bluenviron/gortsplib/v5/pkg/conn
@@ -113,6 +114,7 @@ github.com/bluenviron/gortsplib/v5/pkg/format/rtph265
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpklv
 github.com/bluenviron/gortsplib/v5/pkg/format/rtplpcm
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpmjpeg
+github.com/bluenviron/gortsplib/v5/pkg/format/rtpmjpeg/internal
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpmpeg1audio
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpmpeg1video
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpmpeg4audio
@@ -121,11 +123,11 @@ github.com/bluenviron/gortsplib/v5/pkg/format/rtpsimpleaudio
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpvp8
 github.com/bluenviron/gortsplib/v5/pkg/format/rtpvp9
 github.com/bluenviron/gortsplib/v5/pkg/headers
+github.com/bluenviron/gortsplib/v5/pkg/headers/internal
 github.com/bluenviron/gortsplib/v5/pkg/liberrors
 github.com/bluenviron/gortsplib/v5/pkg/mikey
 github.com/bluenviron/gortsplib/v5/pkg/multicast
 github.com/bluenviron/gortsplib/v5/pkg/ntp
-github.com/bluenviron/gortsplib/v5/pkg/readbuffer
 github.com/bluenviron/gortsplib/v5/pkg/ringbuffer
 github.com/bluenviron/gortsplib/v5/pkg/rtcpunmarshaler
 github.com/bluenviron/gortsplib/v5/pkg/rtpreceiver
@@ -134,7 +136,8 @@ github.com/bluenviron/gortsplib/v5/pkg/rtptime
 github.com/bluenviron/gortsplib/v5/pkg/sdes
 github.com/bluenviron/gortsplib/v5/pkg/sdp
 github.com/bluenviron/gortsplib/v5/pkg/sdpunmarshaler
-# github.com/bluenviron/mediacommon/v2 v2.9.7
+github.com/bluenviron/gortsplib/v5/pkg/udpbufsize
+# github.com/bluenviron/mediacommon/v2 v2.11.0
 ## explicit; go 1.26.0
 github.com/bluenviron/mediacommon/v2/internal/mp4
 github.com/bluenviron/mediacommon/v2/pkg/bits
@@ -147,19 +150,21 @@ github.com/bluenviron/mediacommon/v2/pkg/codecs/h264
 github.com/bluenviron/mediacommon/v2/pkg/codecs/h265
 github.com/bluenviron/mediacommon/v2/pkg/codecs/jpeg
 github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1audio
+github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1video
 github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio
 github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4video
 github.com/bluenviron/mediacommon/v2/pkg/codecs/opus
 github.com/bluenviron/mediacommon/v2/pkg/codecs/vp8
 github.com/bluenviron/mediacommon/v2/pkg/codecs/vp9
 github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4
-github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer
 github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs
 github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts
 github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs
 github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs
 github.com/bluenviron/mediacommon/v2/pkg/formats/pmp4
+github.com/bluenviron/mediacommon/v2/pkg/limitedreader
 github.com/bluenviron/mediacommon/v2/pkg/rewindablereader
+github.com/bluenviron/mediacommon/v2/pkg/seekablebuffer
 # github.com/bytedance/gopkg v0.1.4
 ## explicit; go 1.18
 github.com/bytedance/gopkg/lang/dirtmake
@@ -233,13 +238,14 @@ github.com/cloudwego/base64x/internal/rt
 ## explicit; go 1.18
 github.com/cyphar/filepath-securejoin
 github.com/cyphar/filepath-securejoin/internal/consts
-# github.com/datarhei/gosrt v0.13.0
+# github.com/datarhei/gosrt v0.13.1-0.20261215080708-e88101f1e96e
 ## explicit; go 1.26.0
 github.com/datarhei/gosrt
 github.com/datarhei/gosrt/circular
 github.com/datarhei/gosrt/congestion
 github.com/datarhei/gosrt/congestion/live
 github.com/datarhei/gosrt/crypto
+github.com/datarhei/gosrt/crypto/keywrap
 github.com/datarhei/gosrt/fec
 github.com/datarhei/gosrt/net
 github.com/datarhei/gosrt/packet
@@ -271,8 +277,8 @@ github.com/gabriel-vasile/mimetype/internal/json
 github.com/gabriel-vasile/mimetype/internal/magic
 github.com/gabriel-vasile/mimetype/internal/markup
 github.com/gabriel-vasile/mimetype/internal/scan
-# github.com/gin-contrib/pprof v1.5.6
-## explicit; go 1.26.0
+# github.com/gin-contrib/pprof v1.5.8
+## explicit; go 1.26.10
 github.com/gin-contrib/pprof
 # github.com/gin-contrib/sse v1.1.1
 ## explicit; go 1.23
@@ -299,7 +305,7 @@ github.com/go-git/go-billy/v5/helper/polyfill
 github.com/go-git/go-billy/v5/memfs
 github.com/go-git/go-billy/v5/osfs
 github.com/go-git/go-billy/v5/util
-# github.com/go-git/go-git/v5 v5.19.3
+# github.com/go-git/go-git/v5 v5.19.4
 ## explicit; go 1.26.0
 github.com/go-git/go-git/v5
 github.com/go-git/go-git/v5/config
@@ -380,7 +386,7 @@ github.com/goccy/go-yaml/parser
 github.com/goccy/go-yaml/printer
 github.com/goccy/go-yaml/scanner
 github.com/goccy/go-yaml/token
-# github.com/golang-jwt/jwt/v5 v5.3.1
+# github.com/golang-jwt/jwt/v5 v5.4.0
 ## explicit; go 1.21
 github.com/golang-jwt/jwt/v5
 # github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8
@@ -419,7 +425,7 @@ github.com/klauspost/cpuid/v2
 ## explicit; go 1.18
 github.com/leodido/go-urn
 github.com/leodido/go-urn/scim/schema
-# github.com/matthewhartstonge/argon2 v1.6.4
+# github.com/matthewhartstonge/argon2 v1.6.6
 ## explicit; go 1.26.0
 github.com/matthewhartstonge/argon2
 # github.com/mattn/go-isatty v0.0.23
@@ -442,10 +448,10 @@ github.com/pelletier/go-toml/v2
 github.com/pelletier/go-toml/v2/internal/parserbridge
 github.com/pelletier/go-toml/v2/internal/tracker
 github.com/pelletier/go-toml/v2/unstable
-# github.com/pion/datachannel v1.6.3
+# github.com/pion/datachannel v1.6.4
 ## explicit; go 1.24.0
 github.com/pion/datachannel
-# github.com/pion/dtls/v3 v3.1.15
+# github.com/pion/dtls/v3 v3.1.16
 ## explicit; go 1.24.0
 github.com/pion/dtls/v3
 github.com/pion/dtls/v3/internal/ciphersuite
@@ -469,7 +475,7 @@ github.com/pion/dtls/v3/pkg/protocol/alert
 github.com/pion/dtls/v3/pkg/protocol/extension
 github.com/pion/dtls/v3/pkg/protocol/handshake
 github.com/pion/dtls/v3/pkg/protocol/recordlayer
-# github.com/pion/ice/v4 v4.4.8
+# github.com/pion/ice/v4 v4.4.10
 ## explicit; go 1.24.0
 github.com/pion/ice/v4
 github.com/pion/ice/v4/internal/atomic
@@ -477,7 +483,7 @@ github.com/pion/ice/v4/internal/fakenet
 github.com/pion/ice/v4/internal/netutil
 github.com/pion/ice/v4/internal/stun
 github.com/pion/ice/v4/internal/taskloop
-# github.com/pion/interceptor v0.1.51
+# github.com/pion/interceptor v0.1.53
 ## explicit; go 1.24.0
 github.com/pion/interceptor
 github.com/pion/interceptor/internal/cc
@@ -501,7 +507,7 @@ github.com/pion/mdns/v2
 # github.com/pion/randutil v0.1.0
 ## explicit; go 1.14
 github.com/pion/randutil
-# github.com/pion/rtcp v1.2.20
+# github.com/pion/rtcp v1.2.21
 ## explicit; go 1.24.0
 github.com/pion/rtcp
 # github.com/pion/rtp v1.10.6
@@ -510,7 +516,7 @@ github.com/pion/rtp
 github.com/pion/rtp/codecs
 github.com/pion/rtp/codecs/av1/obu
 github.com/pion/rtp/codecs/vp9
-# github.com/pion/sctp v1.12.0
+# github.com/pion/sctp v1.12.3
 ## explicit; go 1.24.0
 github.com/pion/sctp
 # github.com/pion/sdp/v3 v3.0.20
@@ -523,7 +529,7 @@ github.com/pion/srtp/v3
 ## explicit; go 1.24.0
 github.com/pion/stun/v4
 github.com/pion/stun/v4/internal/hmac
-# github.com/pion/transport/v5 v5.1.4
+# github.com/pion/transport/v5 v5.1.7
 ## explicit; go 1.24.0
 github.com/pion/transport/v5
 github.com/pion/transport/v5/deadline
@@ -534,7 +540,7 @@ github.com/pion/transport/v5/reuseport
 github.com/pion/transport/v5/stdnet
 github.com/pion/transport/v5/utils/xor
 github.com/pion/transport/v5/vnet
-# github.com/pion/turn/v5 v5.1.2
+# github.com/pion/turn/v5 v5.1.4
 ## explicit; go 1.24.0
 github.com/pion/turn/v5
 github.com/pion/turn/v5/internal/allocation
@@ -543,7 +549,7 @@ github.com/pion/turn/v5/internal/client
 github.com/pion/turn/v5/internal/ipnet
 github.com/pion/turn/v5/internal/proto
 github.com/pion/turn/v5/internal/server
-# github.com/pion/webrtc/v4 v4.2.25
+# github.com/pion/webrtc/v4 v4.2.30
 ## explicit; go 1.24.0
 github.com/pion/webrtc/v4
 github.com/pion/webrtc/v4/internal/fmtp
@@ -554,7 +560,7 @@ github.com/pion/webrtc/v4/pkg/rtcerr
 # github.com/pires/go-proxyproto v0.16.0
 ## explicit; go 1.26.9
 github.com/pires/go-proxyproto
-# github.com/pjbgf/sha1cd v0.7.0
+# github.com/pjbgf/sha1cd v0.8.0
 ## explicit; go 1.24.0
 github.com/pjbgf/sha1cd
 github.com/pjbgf/sha1cd/internal
@@ -563,7 +569,7 @@ github.com/pjbgf/sha1cd/ubc
 # github.com/quic-go/qpack v0.6.0
 ## explicit; go 1.24
 github.com/quic-go/qpack
-# github.com/quic-go/quic-go v0.64.1
+# github.com/quic-go/quic-go v0.66.0
 ## explicit; go 1.26.0
 github.com/quic-go/quic-go
 github.com/quic-go/quic-go/http3
@@ -574,6 +580,7 @@ github.com/quic-go/quic-go/internal/handshake
 github.com/quic-go/quic-go/internal/monotime
 github.com/quic-go/quic-go/internal/protocol
 github.com/quic-go/quic-go/internal/qerr
+github.com/quic-go/quic-go/internal/udp
 github.com/quic-go/quic-go/internal/utils
 github.com/quic-go/quic-go/internal/utils/linkedlist
 github.com/quic-go/quic-go/internal/utils/minheap
@@ -583,7 +590,7 @@ github.com/quic-go/quic-go/qlog
 github.com/quic-go/quic-go/qlogwriter
 github.com/quic-go/quic-go/qlogwriter/jsontext
 github.com/quic-go/quic-go/quicvarint
-# github.com/quic-go/webtransport-go v0.13.0
+# github.com/quic-go/webtransport-go v0.14.0
 ## explicit; go 1.26.0
 github.com/quic-go/webtransport-go
 # github.com/redis/go-redis/v9 v9.18.0
@@ -664,13 +671,13 @@ go.mongodb.org/mongo-driver/v2/x/bsonx/bsoncore
 # go.uber.org/atomic v1.11.0
 ## explicit; go 1.18
 go.uber.org/atomic
-# go.yaml.in/yaml/v3 v3.0.5
+# go.yaml.in/yaml/v3 v3.0.6
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
 # golang.org/x/arch v0.29.0
 ## explicit; go 1.25.0
 golang.org/x/arch/x86/x86asm
-# golang.org/x/crypto v0.58.0
+# golang.org/x/crypto v0.61.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/argon2
 golang.org/x/crypto/blake2b
@@ -693,7 +700,7 @@ golang.org/x/crypto/ssh
 golang.org/x/crypto/ssh/agent
 golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 golang.org/x/crypto/ssh/knownhosts
-# golang.org/x/net v0.61.0
+# golang.org/x/net v0.65.0
 ## explicit; go 1.26.0
 golang.org/x/net/bpf
 golang.org/x/net/context
@@ -711,20 +718,20 @@ golang.org/x/net/internal/socks
 golang.org/x/net/ipv4
 golang.org/x/net/ipv6
 golang.org/x/net/proxy
-# golang.org/x/sync v0.24.0
+# golang.org/x/sync v0.25.0
 ## explicit; go 1.26.0
 golang.org/x/sync/errgroup
-# golang.org/x/sys v0.49.0
+# golang.org/x/sys v0.51.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
 golang.org/x/sys/execabs
 golang.org/x/sys/plan9
 golang.org/x/sys/unix
 golang.org/x/sys/windows
-# golang.org/x/term v0.47.0
+# golang.org/x/term v0.49.0
 ## explicit; go 1.26.0
 golang.org/x/term
-# golang.org/x/text v0.43.0
+# golang.org/x/text v0.45.0
 ## explicit; go 1.26.0
 golang.org/x/text/internal/language
 golang.org/x/text/internal/language/compact

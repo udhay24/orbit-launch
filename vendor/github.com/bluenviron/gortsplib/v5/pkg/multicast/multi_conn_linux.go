@@ -6,6 +6,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/bluenviron/gortsplib/v5/pkg/udpbufsize"
 )
 
 // multiConn is a multicast connection
@@ -61,11 +63,10 @@ func NewMultiConn(
 		if (intf.Flags & net.FlagMulticast) == 0 {
 			continue
 		}
-		cintf := intf
 
 		var mreq syscall.IPMreq
 		copy(mreq.Multiaddr[:], addr.IP.To4())
-		err = setIPMreqInterface(&mreq, &cintf)
+		err = setIPMreqInterface(&mreq, &intf)
 		if err != nil {
 			continue
 		}
@@ -75,7 +76,7 @@ func NewMultiConn(
 			continue
 		}
 
-		enabledInterfaces = append(enabledInterfaces, &cintf)
+		enabledInterfaces = append(enabledInterfaces, &intf)
 	}
 
 	if enabledInterfaces == nil {
@@ -183,6 +184,17 @@ func (c *multiConn) Close() error {
 // SetReadBuffer implements Conn.
 func (c *multiConn) SetReadBuffer(bytes int) error {
 	return syscall.SetsockoptInt(int(c.readFile.Fd()), syscall.SOL_SOCKET, syscall.SO_RCVBUF, bytes)
+}
+
+// SetWriteBuffer implements Conn.
+func (c *multiConn) SetWriteBuffer(bytes int) error {
+	for _, file := range c.writeFiles {
+		err := udpbufsize.SetWriteSizeRaw(&rawConn{fd: file.Fd()}, bytes)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SyscallConn implements Conn.

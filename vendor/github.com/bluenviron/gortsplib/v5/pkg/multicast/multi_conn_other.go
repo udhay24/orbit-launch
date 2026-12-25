@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/net/ipv4"
+
+	"github.com/bluenviron/gortsplib/v5/pkg/udpbufsize"
 )
 
 // multiConn is a multicast connection
@@ -53,14 +55,13 @@ func NewMultiConn(
 		if (intf.Flags & net.FlagMulticast) == 0 {
 			continue
 		}
-		cintf := intf
 
-		err = readConnIP.JoinGroup(&cintf, &net.UDPAddr{IP: addr.IP})
+		err = readConnIP.JoinGroup(&intf, &net.UDPAddr{IP: addr.IP})
 		if err != nil {
 			continue
 		}
 
-		enabledInterfaces = append(enabledInterfaces, &cintf)
+		enabledInterfaces = append(enabledInterfaces, &intf)
 	}
 
 	if enabledInterfaces == nil {
@@ -132,6 +133,17 @@ func (c *multiConn) Close() error {
 // SetReadBuffer implements Conn.
 func (c *multiConn) SetReadBuffer(bytes int) error {
 	return c.readConn.SetReadBuffer(bytes)
+}
+
+// SetWriteBuffer implements Conn.
+func (c *multiConn) SetWriteBuffer(bytes int) error {
+	for _, conn := range c.writeConns {
+		err := udpbufsize.SetWriteSize(conn, bytes)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SyscallConn implements Conn.

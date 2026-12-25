@@ -18,7 +18,7 @@ import (
 // step depends on the activePublishers count left by the previous one.
 //
 // All transitions are routed through the single pathManager.run() goroutine
-// (AddPublisher -> path ready -> doSetPathReady++, setPathNotReady -> doSetPathNotReady--),
+// (AddPublisher -> path available -> doSetPathAvailable++, setPathNotAvailable -> doSetPathNotAvailable--),
 // so ordering is guaranteed without sleeps: a later AddPublisher cannot be
 // processed until the prior ready/not-ready has been applied.
 func TestPathManagerPublisherLimit(t *testing.T) {
@@ -68,12 +68,12 @@ func TestPathManagerPublisherLimit(t *testing.T) {
 
 	// Drop one (3 -> 2). With hysteresis 1 the limit clears only below
 	// maxPublishers-hysteresis (2), so at exactly 2 it must still hold.
-	pm.setPathNotReady(p1)
+	pm.setPathNotAvailable(p1)
 	_, err = publish("cam5")
 	require.EqualError(t, err, "maximum publisher count reached")
 
 	// Drop another (2 -> 1). Now below the hysteresis threshold -> limit clears.
-	pm.setPathNotReady(p2)
+	pm.setPathNotAvailable(p2)
 	_, err = publish("cam6")
 	require.NoError(t, err)
 }

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/bluenviron/gortsplib/v5"
@@ -74,17 +73,18 @@ func createRangeHeader(cnf *conf.Path) (*headers.Range, error) {
 type parent interface {
 	logger.Writer
 	SetReady(req defs.PathSourceStaticSetReadyReq) defs.PathSourceStaticSetReadyRes
-	SetNotReady(req defs.PathSourceStaticSetNotReadyReq)
 }
 
 // Source is a RTSP static source.
 type Source struct {
-	DumpPackets       bool
-	ReadTimeout       conf.Duration
-	WriteTimeout      conf.Duration
-	WriteQueueSize    int
-	UDPReadBufferSize uint
-	Parent            parent
+	DumpPackets        bool
+	ReadTimeout        conf.Duration
+	WriteTimeout       conf.Duration
+	WriteQueueSize     int
+	UDPReadBufferSize  uint
+	UDPWriteBufferSize uint
+	UDPMaxPayloadSize  int
+	Parent             parent
 
 	mutex  sync.RWMutex
 	client *gortsplib.Client
@@ -178,12 +178,14 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 	}
 
 	c := &gortsplib.Client{
-		Protocol:          params.Conf.RTSPTransport.Protocol,
-		ReadTimeout:       time.Duration(s.ReadTimeout),
-		WriteTimeout:      time.Duration(s.WriteTimeout),
-		UDPReadBufferSize: int(udpReadBufferSize),
-		WriteQueueSize:    s.WriteQueueSize,
-		AnyPortEnable:     params.Conf.RTSPAnyPort,
+		Protocol:           params.Conf.RTSPTransport.Protocol,
+		ReadTimeout:        time.Duration(s.ReadTimeout),
+		WriteTimeout:       time.Duration(s.WriteTimeout),
+		UDPReadBufferSize:  int(udpReadBufferSize),
+		UDPWriteBufferSize: int(s.UDPWriteBufferSize),
+		WriteQueueSize:     s.WriteQueueSize,
+		MaxPacketSize:      s.UDPMaxPayloadSize,
+		AnyPortEnable:      params.Conf.RTSPAnyPort,
 		UDPSourcePortRange: [2]uint16{
 			uint16(params.Conf.RTSPUDPSourcePortRange[0]),
 			uint16(params.Conf.RTSPUDPSourcePortRange[1]),
@@ -212,24 +214,12 @@ func (s *Source) Run(params defs.StaticSourceRunParams) error {
 		},
 	}
 
-	switch u0.Scheme {
-	case "rtsp+http", "rtsps+http":
-		c.Tunnel = gortsplib.TunnelHTTP
-	case "rtsp+ws", "rtsps+ws":
-		c.Tunnel = gortsplib.TunnelWebSocket
-	}
-
-	switch u0.Scheme {
-	case "rtsp", "rtsp+http", "rtsp+ws":
-		u0.Scheme = "rtsp"
-	default:
-		u0.Scheme = "rtsps"
-	}
-
-	u, err := base.ParseURL(u0.String())
+	u, tunnel, err := rtsp.TunnelURL(u0)
 	if err != nil {
 		return err
 	}
+
+	c.Tunnel = tunnel
 
 	c.Scheme = u.Scheme
 	c.Host = u.Host
@@ -349,14 +339,6 @@ func (s *Source) runInner(
 		if mpegtsFormat != nil {
 			s.Log(logger.Info, "MPEG-TS demux mode enabled")
 
-			var streamReady atomic.Bool
-
-			defer func() {
-				if streamReady.Load() {
-					s.Parent.SetNotReady(defs.PathSourceStaticSetNotReadyReq{})
-				}
-			}()
-
 			onTracks := func(desc *description.Session) (*stream.SubStream, error) {
 				res := s.Parent.SetReady(defs.PathSourceStaticSetReadyReq{
 					Desc:          desc,
@@ -366,8 +348,6 @@ func (s *Source) runInner(
 				if res.Err != nil {
 					return nil, res.Err
 				}
-
-				streamReady.Store(true)
 
 				return res.SubStream, nil
 			}
@@ -407,25 +387,51 @@ func (s *Source) runInner(
 			return res.Err
 		}
 
-		defer s.Parent.SetNotReady(defs.PathSourceStaticSetNotReadyReq{})
-
 		subStream = res.SubStream
 	}
 
 	rangeHeader, err := createRangeHeader(pathConf)
 	if err != nil {
+		if demuxer != nil {
+			demuxer.Close()
+			demuxer.Wait(ctx) //nolint:errcheck
+		}
+
 		return err
 	}
 
 	_, err = c.Play(rangeHeader)
 	if err != nil {
+		if demuxer != nil {
+			demuxer.Close()
+			demuxer.Wait(ctx) //nolint:errcheck
+		}
+
 		return err
 	}
 
 	if demuxer != nil {
-		demuxerErr := demuxer.Wait(ctx)
-		c.Close()
-		return demuxerErr
+		clientErr := make(chan error, 1)
+		go func() {
+			clientErr <- c.Wait()
+		}()
+
+		demuxerErr := make(chan error, 1)
+		go func() {
+			demuxerErr <- demuxer.Wait(ctx)
+		}()
+
+		select {
+		case err = <-clientErr:
+			demuxer.Close()
+			<-demuxerErr //nolint:errcheck
+			return err
+
+		case err = <-demuxerErr:
+			c.Close()
+			<-clientErr //nolint:errcheck
+			return err
+		}
 	}
 
 	return c.Wait()

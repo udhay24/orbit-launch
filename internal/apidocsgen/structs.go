@@ -115,6 +115,10 @@ var structs = []struct {
 		typ:          reflect.TypeOf(defs.APIPathReader{}),
 	},
 	{
+		externalName: "PathReaderList",
+		typ:          reflect.TypeOf(defs.APIPathReaderList{}),
+	},
+	{
 		externalName: "PathSource",
 		typ:          reflect.TypeOf(defs.APIPathSource{}),
 	},
@@ -253,6 +257,14 @@ var structs = []struct {
 	{
 		externalName: "StaticSourceTypeSpecificWebRTC",
 		typ:          reflect.TypeOf(defs.APIStaticSourceTypeSpecificWebRTC{}),
+	},
+	{
+		externalName: "UIView",
+		typ:          reflect.TypeOf(conf.UIView{}),
+	},
+	{
+		externalName: "UIViewPath",
+		typ:          reflect.TypeOf(conf.UIViewPath{}),
 	},
 	{
 		externalName: "WebRTCICEServer",
@@ -576,8 +588,11 @@ func generateStructSchema(rt reflect.Type, descriptions map[string]string) (open
 		name, _, _ := strings.Cut(jsonTag, ",")
 		deprecated := field.Tag.Get("deprecated") == "true"
 
-		if name == "" || name == "-" || name == "pathDefaults" || name == "paths" ||
-			(strings.Contains(jsonTag, ",omitempty") && !deprecated) {
+		if name == "" || name == "-" {
+			continue
+		}
+
+		if rt == reflect.TypeOf(conf.Conf{}) && (name == "pathDefaults" || name == "paths") {
 			continue
 		}
 

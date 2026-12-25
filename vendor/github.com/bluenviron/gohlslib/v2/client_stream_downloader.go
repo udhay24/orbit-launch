@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/limitedreader"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bluenviron/gohlslib/v2/pkg/playlist"
@@ -32,6 +33,24 @@ func findSegmentWithID(seqNo int, segments []*playlist.MediaSegment, id int) (*p
 	return segments[index], index, len(segments) - index
 }
 
+// segmentByteRangeStart returns the start of the byte range of the segment at position pos.
+// When the offset is not present, the byte range begins at the next byte
+// following the byte range of the previous segment.
+func segmentByteRangeStart(segments []*playlist.MediaSegment, pos int) uint64 {
+	var start uint64
+
+	for segments[pos].ByteRangeStart == nil && pos > 0 && segments[pos-1].ByteRangeLength != nil {
+		pos--
+		start += *segments[pos].ByteRangeLength
+	}
+
+	if segments[pos].ByteRangeStart != nil {
+		start += *segments[pos].ByteRangeStart
+	}
+
+	return start
+}
+
 func dateTimeOfPreloadHint(pl *playlist.Media) *time.Time {
 	if len(pl.Segments) == 0 {
 		return nil
@@ -51,7 +70,8 @@ func dateTimeOfPreloadHint(pl *playlist.Media) *time.Time {
 	return &d
 }
 
-type clientStreamDownloaderClient interface {
+type clientStreamDownloaderParent interface {
+	onProcessorError(errGroupCtx context.Context, err error)
 	setTimeConv(ts clientTimeConv)
 	waitTimeConv(errGroupCtx context.Context) (clientTimeConv, bool)
 }
@@ -70,14 +90,13 @@ type clientStreamDownloader struct {
 	rendition                *playlist.MultivariantRendition
 	firstPlaylist            *playlist.Media
 	errGroup                 *errgroup.Group
-	client                   clientStreamDownloaderClient
+	parent                   clientStreamDownloaderParent
 
 	segmentQueue *clientSegmentQueue
 	curSegmentID *int
 
 	// out
-	chTracks         chan []*Track
-	chProcessorError chan error
+	chTracks chan []*Track
 
 	// in
 	chStartStreaming chan map[*Track]*clientTrack
@@ -85,7 +104,6 @@ type clientStreamDownloader struct {
 
 func (d *clientStreamDownloader) initialize() {
 	d.chTracks = make(chan []*Track)
-	d.chProcessorError = make(chan error)
 	d.chStartStreaming = make(chan map[*Track]*clientTrack)
 }
 
@@ -112,14 +130,13 @@ func (d *clientStreamDownloader) run(errGroupCtx context.Context) error {
 		}
 
 		proc := &clientStreamProcessorFMP4{
-			errGroupCtx:      errGroupCtx,
-			isLeading:        d.isLeading,
-			rendition:        d.rendition,
-			initFile:         initFile,
-			segmentQueue:     d.segmentQueue,
-			errGroup:         d.errGroup,
-			streamDownloader: d,
-			client:           d.client,
+			errGroupCtx:  errGroupCtx,
+			isLeading:    d.isLeading,
+			rendition:    d.rendition,
+			initFile:     initFile,
+			segmentQueue: d.segmentQueue,
+			errGroup:     d.errGroup,
+			parent:       d,
 		}
 		proc.initialize()
 
@@ -128,12 +145,11 @@ func (d *clientStreamDownloader) run(errGroupCtx context.Context) error {
 		})
 	} else {
 		proc := &clientStreamProcessorMPEGTS{
-			onDecodeError:    d.onDecodeError,
-			isLeading:        d.isLeading,
-			segmentQueue:     d.segmentQueue,
-			errGroup:         d.errGroup,
-			streamDownloader: d,
-			client:           d.client,
+			onDecodeError: d.onDecodeError,
+			isLeading:     d.isLeading,
+			segmentQueue:  d.segmentQueue,
+			errGroup:      d.errGroup,
+			parent:        d,
 		}
 		proc.initialize()
 
@@ -281,7 +297,7 @@ func (d *clientStreamDownloader) downloadPreloadHint(
 		return nil, fmt.Errorf("bad status code: %d", res.StatusCode)
 	}
 
-	byts, err := io.ReadAll(&customLimitReader{res.Body, clientMaxInboundPartSize})
+	byts, err := io.ReadAll(&limitedreader.Reader{R: res.Body, N: clientMaxInboundPartSize})
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +343,7 @@ func (d *clientStreamDownloader) downloadSegment(
 		return nil, fmt.Errorf("bad status code: %d", res.StatusCode)
 	}
 
-	byts, err := io.ReadAll(&customLimitReader{res.Body, clientMaxInboundSegmentSize})
+	byts, err := io.ReadAll(&limitedreader.Reader{R: res.Body, N: clientMaxInboundSegmentSize})
 	if err != nil {
 		return nil, err
 	}
@@ -374,12 +390,37 @@ func (d *clientStreamDownloader) downloadNextSegment(
 
 	d.curSegmentID = new(pl.MediaSequence + segPos)
 
-	byts, err := d.downloadSegment(errGroupCtx, seg.URI, seg.ByteRangeStart, seg.ByteRangeLength)
+	byts, err := d.downloadSegment(errGroupCtx, seg.URI,
+		new(segmentByteRangeStart(pl.Segments, segPos)), seg.ByteRangeLength)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	return seg, byts, nil
+}
+
+func (d *clientStreamDownloader) startStreaming(
+	errGroupCtx context.Context,
+	allTracks map[*Track]*clientTrack,
+) bool {
+	select {
+	case d.chStartStreaming <- allTracks:
+		return true
+	case <-errGroupCtx.Done():
+		return false
+	}
+}
+
+func (d *clientStreamDownloader) onProcessorError(errGroupCtx context.Context, err error) {
+	d.parent.onProcessorError(errGroupCtx, err)
+}
+
+func (d *clientStreamDownloader) setTimeConv(ts clientTimeConv) {
+	d.parent.setTimeConv(ts)
+}
+
+func (d *clientStreamDownloader) waitTimeConv(errGroupCtx context.Context) (clientTimeConv, bool) {
+	return d.parent.waitTimeConv(errGroupCtx)
 }
 
 func (d *clientStreamDownloader) setTracks(errGroupCtx context.Context, tracks []*Track) ([]*clientTrack, bool) {
@@ -403,11 +444,4 @@ func (d *clientStreamDownloader) setTracks(errGroupCtx context.Context, tracks [
 	}
 
 	return streamTracks, true
-}
-
-func (d *clientStreamDownloader) onProcessorError(errGroupCtx context.Context, err error) {
-	select {
-	case d.chProcessorError <- err:
-	case <-errGroupCtx.Done():
-	}
 }

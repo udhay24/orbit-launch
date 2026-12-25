@@ -2,21 +2,11 @@
 
 There are several installation methods available:
 
-- [Standalone binary](#standalone-binary): use this if you are running Windows, macOS or you just want to try out _MediaMTX_.
-- [Docker container](#docker-container): use this if you want to run _MediaMTX_ in an isolated and deterministic way. This is recommended for production environments.
-- [Arch Linux package](#arch-linux-package): use this if you are running Arch Linux.
-- [FreeBSD package](#freebsd-package): use this if you are running FreeBSD.
-- [OpenWrt binary](#openwrt-binary): use this if you are running OpenWrt.
-
-## Standalone binary
-
-1. Visit the [Releases page](https://github.com/bluenviron/mediamtx/releases) on GitHub, download and extract a standalone binary that corresponds to your operating system and architecture (example: `mediamtx_{version_tag}_linux_amd64.tar.gz`).
-
-2. Start the server by double clicking on `mediamtx` (`mediamtx.exe` on Windows) or writing in the terminal:
-
-   ```sh
-   ./mediamtx
-   ```
+- [Docker container](#docker-container): use this to run _MediaMTX_ in an isolated and deterministic way. This is recommended for most environments.
+- [Ubuntu/Debian package](#ubuntudebian-package): use this if you are running Ubuntu or Debian and you want to install _MediaMTX_ uncontainerized.
+- [Standalone binary](#standalone-binary): use this if you want a portable and standalone executable or you are running Windows or macOS.
+- [Arch Linux package](#arch-linux-package): use this if you are running Arch Linux and want to run the server outside a container.
+- [FreeBSD package](#freebsd-package): use this if you are running FreeBSD and want to run the server outside a container.
 
 ## Docker container
 
@@ -45,6 +35,10 @@ The `MTX_RTSPTRANSPORTS=tcp` environment variable is meant to disable the UDP tr
 ```sh
 docker run --rm -it --network=host bluenviron/mediamtx:1
 ```
+
+It is strongly advised to replace default users with a secure user/password pair in the configuration, read [Configuration](../2-features/04-configuration.md).
+
+Docker images are all based on Linux and provided for the amd64, arm64 and armv7 architectures. If you need an image for a different architecture, you can [compile it from source](../7-misc/1-compile.md).
 
 There are four image variants:
 
@@ -81,6 +75,56 @@ And then build it:
 docker build . -t my-mediamtx
 ```
 
+## Ubuntu/Debian package
+
+Visit the [Releases page](https://github.com/bluenviron/mediamtx/releases) on GitHub, download ad install the `.deb` package corresponding to your architecture.
+
+You also need to configure a _MediaMTX_ user/password pair in the configuration file `/etc/mediamtx/mediamtx.yml`:
+
+```yml
+authInternalUsers:
+  - user: <replace-with-a-user>
+    pass: <replace-with-a-pass>
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+      - action: ui
+      - action: api
+      - action: metrics
+      - action: pprof
+```
+
+When _MediaMTX_ is installed as a DEB package, it can access to the `/var/lib/mediamtx` folder only. Every file that it needs to read or write, including certificates and recordings, must be in that folder.
+
+## Standalone binary
+
+Visit the [Releases page](https://github.com/bluenviron/mediamtx/releases) on GitHub, download and extract a standalone binary that corresponds to your operating system and architecture (example: `mediamtx_{version_tag}_linux_amd64.tar.gz`).
+
+Then start the server by double clicking on `mediamtx` (`mediamtx.exe` on Windows) or writing in the terminal:
+
+```sh
+./mediamtx
+```
+
+Standalone binaries are provided for Linux (amd64, arm64, armv7, armv6), Windows (amd64) and macOS / Darwin (amd64, arm64). If you need a binary for a different operating system or architecture, you can [compile the server from source](../7-misc/1-compile.md).
+
+It is strongly advised to replace default users with a secure user/password pair in the configuration file `mediamtx.yml`:
+
+```yml
+authInternalUsers:
+  - user: <replace-with-a-user>
+    pass: <replace-with-a-pass>
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+      - action: ui
+      - action: api
+      - action: metrics
+      - action: pprof
+```
+
 ## Arch Linux package
 
 If you are running the Arch Linux distribution, launch:
@@ -99,9 +143,3 @@ Available via ports tree or using packages (2025Q2 and later) as listed below:
 cd /usr/ports/multimedia/mediamtx && make install clean
 pkg install mediamtx
 ```
-
-## OpenWrt binary
-
-If the architecture of the OpenWrt device is amd64, armv6, armv7 or arm64, use the [standalone binary method](#standalone-binary) and download a Linux binary that corresponds to your architecture.
-
-Otherwise, [compile the server from source](../7-misc/1-compile.md).

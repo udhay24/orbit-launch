@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -20,14 +19,27 @@ import (
 	"github.com/bluenviron/mediamtx/internal/stream"
 )
 
+func whipToHTTP(dest string) (string, error) {
+	if rest, ok := strings.CutPrefix(dest, "whip://"); ok {
+		return "http://" + rest, nil
+	}
+
+	if rest, ok := strings.CutPrefix(dest, "whips://"); ok {
+		return "https://" + rest, nil
+	}
+
+	return "", fmt.Errorf("unsupported scheme")
+}
+
 // Dest is a WebRTC/WHIP forward destination.
 type Dest struct {
-	Stream          *stream.Stream
-	Dest            string
-	DestFingerprint string
-	ReadTimeout     conf.Duration
-	BearerToken     string
-	Parent          logger.Writer
+	Stream            *stream.Stream
+	Dest              string
+	DestFingerprint   string
+	ReadTimeout       conf.Duration
+	BearerToken       string
+	UDPMaxPayloadSize int
+	Parent            logger.Writer
 
 	mutex  sync.RWMutex
 	client *whip.Client
@@ -79,15 +91,18 @@ func (d *Dest) Info() defs.ForwardDestInfo {
 
 // Run runs the destination.
 func (d *Dest) Run(ctx context.Context) error {
-	u, err := url.Parse(d.Dest)
+	httpDest, err := whipToHTTP(d.Dest)
 	if err != nil {
 		return err
 	}
 
-	u.Scheme = strings.Replace(u.Scheme, "whip", "http", 1)
+	u, err := httpp.ParseURL(httpDest)
+	if err != nil {
+		return err
+	}
 
 	r := &stream.Reader{Parent: d}
-	pc := &pwebrtc.PeerConnection{}
+	pc := &pwebrtc.PeerConnection{UDPMaxPayloadSize: d.UDPMaxPayloadSize}
 
 	err = pwebrtc.FromStream(d.Stream.OrigDesc, r, pc)
 	if err != nil {
@@ -105,8 +120,9 @@ func (d *Dest) Run(ctx context.Context) error {
 		OutboundTracks:       pc.OutboundTracks,
 		OutboundDataChannels: pc.OutboundDataChannels,
 		HTTPClient: &http.Client{
-			Timeout:   time.Duration(d.ReadTimeout),
-			Transport: &httpp.LoggerTransport{Transport: tr, Log: d},
+			Timeout:       time.Duration(d.ReadTimeout),
+			Transport:     &httpp.LoggerTransport{Transport: tr, Log: d},
+			CheckRedirect: httpp.CheckRedirect,
 		},
 		BearerToken: d.BearerToken,
 		Log:         d,

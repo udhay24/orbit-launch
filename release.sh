@@ -64,6 +64,13 @@ fi
 
 cd "$SCRIPT_DIR"
 
+# upstream v1.23.0+ embeds its web UI build (off in mediamtx.yml, but still compiled in).
+# It is not committed; the downloader checks it against the hash pinned in the repo.
+if [ ! -f internal/ui/build/index.html ]; then
+    echo "==> Fetching the embedded web UI build..."
+    go generate ./internal/ui/
+fi
+
 echo "==> Building mediamtx (linux/amd64, native cross-compile)..."
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$BUILD_DIR/mediamtx" .
 
